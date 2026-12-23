@@ -854,7 +854,7 @@
     // the same host, so 8 pieces in flight can end up queued behind the poll with none of
     // them finishing. Phones get 4, a desktop gets 8.
     var isPhone = /iPhone|iPad|iPod|Android/i.test(navigator.userAgent) || Math.min(screen.width || 999, screen.height || 999) < 500;
-    var MAXC = isPhone ? 4 : 8;
+    var MAXC = isPhone ? 6 : 8;
     var doneSet = {}, inflight = 0, next = 0, tries = {}, fails = 0, concurrency = MAXC, finished = false;
     setStatus("بنرفع الفيلم… 0%");
     // A long upload must not be suspended when the phone screen dims.
