@@ -662,11 +662,12 @@
   }
   // Paste a link and the server fetches the film itself, then stores it like an upload.
   // Same progress, same durability, nothing for him to do but wait.
-  function fetchFilm(link){
+  function fetchFilm(link, onFail){
     setStatus("بينزّل الفيلم… 0%");
     api("/api/rooms/"+S.code+"/fetch", {method:"POST", body: JSON.stringify({url: link})}).then(function(r){
       if(r.status !== 200 || !r.body || !r.body.id){
         setStatus(r.status === 400 ? "اللينك ده مش مسموح. الصق لينك ملف فيديو بتاعك." : "مش قادر أبدأ التنزيل. جرّب تاني.");
+        if(onFail) onFail();
         return;
       }
       var id = r.body.id, ticks = 0;
@@ -684,6 +685,7 @@
             }
             if(d.state === "error"){
               setStatus(fetchErrorText(d));
+              if(onFail) onFail();
               return;
             }
             var pct = d.total ? Math.min(99, Math.round(d.got*100/d.total)) : 0;
@@ -933,7 +935,52 @@
 
   // The film goes up to our own server in pieces (the size comes from the server), so a
   // phone connection that drops mid-way can carry on instead of starting again.
+  // The phone talks to the host directly, which is faster than routing every piece through
+  // our small server. The host's link is only a way in: our server copies the film into our
+  // own store at once, so the room and the film's share link survive the host deleting it.
+  var HOST = "https://filebin.net/";
+  function hostUpload(f, onPct){
+    return new Promise(function(resolve, reject){
+      var bin = "etf" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+      var name = encodeURIComponent((f.name || "film.mp4").replace(/[^A-Za-z0-9._-]/g, "_"));
+      var fileUrl = HOST + bin + "/" + name;
+      fetch(HOST + bin, {mode: "cors"}).then(function(){
+        var xhr = new XMLHttpRequest();
+        xhr.open("POST", fileUrl, true);
+        // text/plain is a CORS-safelisted content type: the upload goes without a preflight,
+        // and filebin does not care what the header says (it stores the bytes as they come).
+        xhr.setRequestHeader("content-type", "text/plain");
+        xhr.upload.onprogress = function(e){ if(e.lengthComputable && onPct) onPct(e.loaded / e.total); };
+        xhr.onload = function(){
+          if(xhr.status >= 200 && xhr.status < 300) resolve(fileUrl);
+          else reject(new Error("host " + xhr.status));
+        };
+        xhr.onerror = function(){ reject(new Error("host network")); };
+        xhr.onabort = function(){ reject(new Error("host abort")); };
+        xhr.send(f);
+      }).catch(reject);
+    });
+  }
   function uploadFile(f){
+    setStatus("بنرفع الفيلم… 0%");
+    S.uploading = true;
+    var fellBack = false;
+    function fallback(){
+      if(fellBack) return;
+      fellBack = true;
+      S.uploading = false;
+      uploadInPage(f);
+    }
+    hostUpload(f, function(p){ setStatus("بنرفع الفيلم… " + Math.round(p * 100) + "%"); }).then(function(url){
+      if(fellBack) return;
+      setStatus("الرفع خلص، بنحفظ نسخة عندنا…");
+      S.uploading = false;
+      // The server downloads it, stores it, and the room plays it. If that leg fails, the
+      // in-page upload still gets his film in.
+      fetchFilm(url, fallback);
+    }).catch(fallback);
+  }
+  function uploadInPage(f){
     var CH = 1024*1024, id = null, total = f.size || 1, lock = null;
     var parts = Math.max(1, Math.ceil(total / CH));
     // A phone browser allows about six connections to one host and the room poll stands down
