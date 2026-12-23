@@ -153,6 +153,22 @@ async function ghFilmMeta() {
     return META_CACHE.value;
   } catch (e) { return {}; }
 }
+async function ghFilmMetaDelete(fid) {
+  try {
+    const url = `https://api.github.com/repos/${GH_REPO}/contents/films.json`;
+    const hdr = { authorization: "token " + GH_TOKEN, accept: "application/vnd.github+json", "user-agent": "etfarag", "content-type": "application/json" };
+    const r = await fetch(url, { headers: hdr });
+    if (!r.ok) return;
+    const j = await r.json();
+    let cur = {};
+    try { cur = JSON.parse(Buffer.from(String(j.content || ""), "base64").toString("utf8") || "{}") || {}; } catch (e) { cur = {}; }
+    if (!cur[fid]) return;
+    delete cur[fid];
+    await fetch(url, { method: "PUT", headers: hdr, body: JSON.stringify({ message: "remove film " + fid, content: Buffer.from(JSON.stringify(cur)).toString("base64"), sha: j.sha }) });
+    META_CACHE = { at: 0, value: null };
+  } catch (e) { console.error("film meta delete failed", e && e.message); }
+}
+
 async function ghFilmMetaSet(fid, info) {
   try {
     const url = `https://api.github.com/repos/${GH_REPO}/contents/films.json`;
@@ -741,6 +757,33 @@ const server = http.createServer(async (req, res) => {
         });
       return jsonOut(res, 200, { films: films });
     }
+    // Delete a film he no longer wants: the asset in the private store, the copy on disk and
+    // its name. Only he can do this, and only for one film at a time.
+    const filmDel = pathname.match(/^\/api\/films\/([a-z0-9]+)\/delete$/);
+    if (filmDel && req.method === "POST") {
+      const me = await worker.fetch(new Request(url.replace(pathname, "/api/me"), { headers }), env);
+      const mj = await me.json().catch(() => ({}));
+      if (mj.role !== "owner") return jsonOut(res, 403, { error: "host_only" });
+      const fid = filmDel[1];
+      const asset = await ghFind(fid, null).catch(() => null);
+      if (!asset || !asset.id) return jsonOut(res, 404, { error: "no_file" });
+      let ok = false;
+      try {
+        const dr = await fetch(`https://api.github.com/repos/${GH_REPO}/releases/assets/${asset.id}`, {
+          method: "DELETE",
+          headers: { authorization: "token " + GH_TOKEN, accept: "application/vnd.github+json", "user-agent": "etfarag" }
+        });
+        ok = dr.status === 204 || dr.ok;
+        if (!ok) console.error("asset delete failed", fid, dr.status);
+      } catch (e) { console.error("asset delete failed", fid, e && e.message); }
+      const rec = uploads.get(fid);
+      if (rec && rec.path) { try { fs.unlinkSync(rec.path); } catch (e) {} }
+      uploads.delete(fid);
+      await ghFilmMetaDelete(fid);
+      console.log("film deleted", fid, ok ? "ok" : "asset failed");
+      return jsonOut(res, ok ? 200 : 502, { ok: ok });
+    }
+
     // Put a film he already has into a room (from «المحفوظات»), without uploading it again.
     const useFilm = pathname.match(/^\/api\/rooms\/([A-Z0-9]{4,8})\/use-film$/);
     if (useFilm && req.method === "POST") {

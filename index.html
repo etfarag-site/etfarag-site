@@ -1141,13 +1141,41 @@
       link.className = "btn ghost";
       link.textContent = "لينك";
       link.addEventListener("click", function(){ showFilmLinkUrl(f.url); });
+      var del = document.createElement("button");
+      del.className = "btn ghost";
+      del.textContent = "احذف";
+      del.style.opacity = ".8";
+      del.addEventListener("click", function(){ deleteSavedFilm(f, del, link, play); });
       acts.appendChild(play);
       acts.appendChild(link);
+      acts.appendChild(del);
       row.appendChild(name);
       row.appendChild(meta);
       row.appendChild(acts);
       box.appendChild(row);
     });
+  }
+  // Deleting a film is his call and it cannot be undone, so the button asks twice: the first
+  // tap only arms it, the second one deletes.
+  function deleteSavedFilm(f, btn, linkBtn, playBtn){
+    if(!btn.dataset.armed){
+      btn.dataset.armed = "1";
+      btn.textContent = "متأكد؟";
+      btn.style.background = "#b3261e";
+      btn.style.color = "#fff";
+      setTimeout(function(){
+        if(btn.dataset.armed){ delete btn.dataset.armed; btn.textContent = "احذف"; btn.style.background = ""; btn.style.color = ""; }
+      }, 4000);
+      return;
+    }
+    delete btn.dataset.armed;
+    btn.textContent = "بيحذف…";
+    btn.disabled = true;
+    api("/api/films/" + f.id + "/delete", {method:"POST", body:"{}"}).then(function(r){
+      if(r.status !== 200){ btn.disabled = false; btn.textContent = "احذف"; btn.style.background = ""; btn.style.color = ""; toast("مش قادر أحذف الفيلم. جرّب تاني."); return; }
+      toast("الفيلم اتحذف");
+      openFilms();
+    }).catch(function(){ btn.disabled = false; btn.textContent = "احذف"; toast("مش قادر أحذف الفيلم. جرّب تاني."); });
   }
   function openFilms(){
     var sh = document.getElementById("filmsSheet"), bk = document.getElementById("filmsBackdrop");
