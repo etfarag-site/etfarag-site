@@ -828,6 +828,12 @@
     var oa = document.getElementById("btnOpenAdd");
     if(oa) oa.classList.toggle("hidden", role!=="host");
     if(role==="host") history.replaceState(null,"","#h="+code);
+    // A room opened by code (from «المحفوظات») has no invite in the page yet; the invite is
+    // derived from the room code, so ask the server for it or the «دعوة» button hands out a
+    // broken link.
+    if(role==="host" && !S.invite){
+      api("/api/invite/"+code).then(function(r){ if(r.status===200 && r.body && r.body.invite) S.invite = r.body.invite; }).catch(function(){});
+    }
     else setStatus("وصلت. مستني صاحب الغرفة يشغّل حاجة.");
     loadIce().then(function(){ startP2P(); }); poll(); startPresence();
   }

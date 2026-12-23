@@ -653,6 +653,17 @@ const server = http.createServer(async (req, res) => {
       return serveFilm(req, res, rec);
     }
 
+    // The room's invite, for the owner: a room opened from «المحفوظات» arrives by code
+    // alone, and the invite button still has to hand out a working link.
+    const inviteApi = pathname.match(/^\/api\/invite\/([A-Z0-9]{4,8})$/);
+    if (inviteApi && req.method === "GET") {
+      const me = await worker.fetch(new Request(url.replace(pathname, "/api/me"), { headers }), env);
+      const mj = await me.json().catch(() => ({}));
+      if (mj.role !== "owner") return jsonOut(res, 403, { error: "host_only" });
+      const inv = crypto.createHmac("sha256", VARS.SESSION_SECRET || "").update("invite:" + inviteApi[1]).digest("base64url").slice(0, 22);
+      return jsonOut(res, 200, { invite: inv });
+    }
+
     // --- every film we keep, for the owner only («المحفوظات») ---
     const filmsApi = pathname.match(/^\/api\/films$/);
     if (filmsApi && req.method === "GET") {
