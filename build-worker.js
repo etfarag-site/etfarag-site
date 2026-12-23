@@ -193,7 +193,10 @@ export class Room {
     }
 
     if (step === "join") {
-      if (String(body.invite || "") !== room.invite) return json(403, { error: "bad_invite" });
+      const want = String(body.invite || "");
+      const derived = await inviteFor(room.code, secret);
+      if (want !== room.invite && want !== derived) return json(403, { error: "bad_invite" });
+      if (room.invite !== derived) { room.invite = derived; await this.state.storage.put("room", room); }
       const token = await sign({ role: "guest", code: room.code, invite: room.invite, exp: Date.now() + ROOM_TTL_MS }, secret);
       return json(200, { ok: true, code: room.code }, {
         "set-cookie": "sid=" + encodeURIComponent(token) + "; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=21600"

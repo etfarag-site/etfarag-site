@@ -760,7 +760,7 @@
   // The film goes up to our own server in 6 MB pieces, so a phone connection that drops
   // mid-way can carry on instead of starting the whole upload again.
   function uploadFile(f){
-    var CH = 6*1024*1024, i = 0, id = null, tries = 0;
+    var CH = 8*1024*1024, i = 0, id = null, tries = 0;
     setStatus("بنرفع الفيلم… 0%");
     api("/api/rooms/"+S.code+"/upload/init", {method:"POST", body: JSON.stringify({name:f.name, size:f.size})}).then(function(r){
       if(r.status !== 200 || !r.body || !r.body.id){
@@ -768,6 +768,7 @@
         return;
       }
       id = r.body.id;
+      if(r.body.chunk) CH = r.body.chunk;
       step();
       function step(){
         if(i*CH >= f.size){ done(); return; }

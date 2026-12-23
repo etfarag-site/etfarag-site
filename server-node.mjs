@@ -113,6 +113,7 @@ const server = http.createServer(async (req, res) => {
 
     // --- room-scoped upload of a phone file (chunked, resumable, streamed from disk) ---
     const UP_DIR = path.join(DATA_DIR, "uploads");
+    const CH = 8 * 1024 * 1024;
     const MAX_FILE = 700 * 1024 * 1024;      // one film
     const MAX_TOTAL = 1200 * 1024 * 1024;    // all films together
     const upInit = pathname.match(/^\/api\/rooms\/([A-Z0-9]{4,8})\/upload\/init$/);
@@ -133,14 +134,13 @@ const server = http.createServer(async (req, res) => {
       const file = path.join(UP_DIR, id + ".bin");
       fs.writeFileSync(file, Buffer.alloc(0));
       uploads.set(id, { code: upInit[1], path: file, size, got: 0, at: Date.now() });
-      return jsonOut(res, 200, { id });
+      return jsonOut(res, 200, { id, chunk: CH });
     }
     const upPart = pathname.match(/^\/api\/rooms\/([A-Z0-9]{4,8})\/upload\/([a-z0-9]+)\/part$/);
     if (upPart && req.method === "POST") {
       const rec = uploads.get(upPart[2]);
       if (!rec || rec.code !== upPart[1]) return jsonOut(res, 404, { error: "no_upload" });
       const idx = Number(new URL(url).searchParams.get("i") || 0);
-      const CH = 8 * 1024 * 1024;
       const buf = body || Buffer.alloc(0);
       const fd = fs.openSync(rec.path, "r+");
       try { fs.writeSync(fd, buf, 0, buf.length, idx * CH); } finally { fs.closeSync(fd); }
