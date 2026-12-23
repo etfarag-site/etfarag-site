@@ -544,6 +544,16 @@
   }
   function mediaFail(extra){
     if(S.watchdog){ clearTimeout(S.watchdog); S.watchdog = null; }
+    // A film that was stored a second ago can still be settling (the durable copy is made
+    // right after the last piece), so try it again a few times before calling it broken.
+    if(S.src && S.src.kind === "video" && S.src.url && !/^https?:/i.test(S.src.url)){
+      S.retries = (S.retries || 0) + 1;
+      if(S.retries <= 4){
+        setStatus("بنجهّز الفيلم… بنحاول تاني (" + S.retries + ")");
+        setTimeout(function(){ if(S.src && S.src.url) loadVideo(S.src.url); }, 1200 * S.retries);
+        return;
+      }
+    }
     if(S.src && S.src.url && /^https?:/i.test(S.src.url) && !S.fetchTried){
       S.fetchTried = true;
       fetchFilm(S.src.url);
@@ -571,6 +581,7 @@
   }
   function playUrl(u, viaProxy){
     S.src = {kind:"video", url:u, proxy: !!viaProxy};
+    S.retries = 0;
     loadVideo(viaProxy ? ("/api/media?c=" + encodeURIComponent(S.code || "") + "&u=" + encodeURIComponent(u)) : u);
   }
   // Paste a link and the server fetches the film itself, then stores it like an upload.
