@@ -771,13 +771,23 @@
   // mid-way can carry on instead of starting the whole upload again.
   function uploadFile(f){
     var CH = 1024*1024, i = 0, id = null, tries = 0, inited = false;
-    var total = f.size || 1;
+    var total = f.size || 1, lock = null;
+    // A long upload must not be suspended when the phone screen dims.
+    function keepAwake(){
+      try{
+        if(navigator.wakeLock && !lock){
+          navigator.wakeLock.request("screen").then(function(l){ lock = l; l.addEventListener("release", function(){ lock = null; }); }).catch(function(){});
+        }
+      }catch(e){}
+    }
+    function letGo(){ try{ if(lock) lock.release(); }catch(e){} lock = null; }
     setStatus("بنرفع الفيلم… 0%");
     function pct(){ return Math.round(Math.min(1, (i*CH)/total)*100); }
     function start(){
+      keepAwake();
       api("/api/rooms/"+S.code+"/upload/init", {method:"POST", body: JSON.stringify({name:f.name, size:f.size})}).then(function(r){
-        if(r.status === 413){ setStatus("الفيلم أكبر من المساحة المتاحة (٧٠٠ ميجا). استخدم لينك بدل الملف."); return; }
-        if(r.status === 403){ setStatus("الجلسة خلصت. اعمل تحديث للصفحة وادخل تاني."); return; }
+        if(r.status === 413){ letGo(); setStatus("الفيلم أكبر من المساحة المتاحة (٧٠٠ ميجا). استخدم لينك بدل الملف."); return; }
+        if(r.status === 403){ letGo(); setStatus("الجلسة خلصت. اعمل تحديث للصفحة وادخل تاني."); return; }
         if(r.status !== 200 || !r.body || !r.body.id){ wait(); return; }
         id = r.body.id; inited = true;
         if(r.body.chunk) CH = r.body.chunk;
@@ -809,7 +819,7 @@
     function done(){
       setStatus("بنجهّز الفيلم…");
       api("/api/rooms/"+S.code+"/upload/"+id+"/done", {method:"POST", body:"{}"}).then(function(r2){
-        if(r2.status === 200 && r2.body && r2.body.url){ playUrl(r2.body.url, false); pushState(); return; }
+        if(r2.status === 200 && r2.body && r2.body.url){ letGo(); playUrl(r2.body.url, false); pushState(); return; }
         if(r2.status === 404 || r2.status === 409){ restart(); return; }
         setStatus("الرفع خلص بس التشغيل مش شغال. جرّب لينك.");
       }).catch(function(){ setTimeout(done, 3000); });
