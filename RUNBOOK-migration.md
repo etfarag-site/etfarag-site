@@ -72,3 +72,12 @@ with a manual deploy. Deno Deploy is the fallback host (20 GiB/month egress).
   'https://drive.usercontent.google.com/download?id=<ID>&export=download&confirm=t'
   206 video/mp4 = playable; 200 text/html = quota page; sign-in redirect = private file.
 - /api/relaycheck on the Render app performs a live relay call and reports what it got.
+
+## Drive, final state (2026-12-23 12:30 Cairo)
+- A public Drive file is still throttled per egress address: 1 KB and 256 KB ranges return
+  video, 512 KB and up return the quota page, and the limit tightens as requests accumulate.
+  The proxy now stitches 256 KB pieces (through the relay, retried) into one contiguous 206
+  answer and returns 503 rather than Google's HTML. When Drive refuses everything, nothing plays.
+- Verdict: Drive is not a usable streaming source from server egress. Use a direct .mp4 link
+  from a normal host instead.
+- litterbox refuses uploads from this sandbox: HTTP 412 "Invalid uploader" (datacenter block).
