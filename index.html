@@ -848,8 +848,10 @@
   // The film goes up to our own server in 6 MB pieces, so a phone connection that drops
   // mid-way can carry on instead of starting the whole upload again.
   function uploadFile(f){
-    var CH = 1024*1024, i = 0, id = null, tries = 0, inited = false;
-    var total = f.size || 1, lock = null;
+    var CH = 1024*1024, id = null, total = f.size || 1, lock = null;
+    var parts = Math.max(1, Math.ceil(total / CH));
+    var doneSet = {}, inflight = 0, next = 0, tries = {}, fails = 0, concurrency = 4, finished = false;
+    setStatus("بنرفع الفيلم… 0%");
     // A long upload must not be suspended when the phone screen dims.
     function keepAwake(){
       try{
@@ -859,48 +861,64 @@
       }catch(e){}
     }
     function letGo(){ try{ if(lock) lock.release(); }catch(e){} lock = null; }
-    setStatus("بنرفع الفيلم… 0%");
-    function pct(){ return Math.round(Math.min(1, (i*CH)/total)*100); }
+    function pct(){ return Math.round(Object.keys(doneSet).length * 100 / parts); }
     function start(){
       keepAwake();
       api("/api/rooms/"+S.code+"/upload/init", {method:"POST", body: JSON.stringify({name:f.name, size:f.size})}).then(function(r){
         if(r.status === 413){ letGo(); setStatus("الفيلم أكبر من المساحة المتاحة (٧٠٠ ميجا). استخدم لينك بدل الملف."); return; }
         if(r.status === 403){ letGo(); setStatus("الجلسة خلصت. اعمل تحديث للصفحة وادخل تاني."); return; }
-        if(r.status !== 200 || !r.body || !r.body.id){ wait(); return; }
-        id = r.body.id; inited = true;
+        if(r.status !== 200 || !r.body || !r.body.id){ setTimeout(start, 3000); return; }
+        id = r.body.id;
         if(r.body.chunk) CH = r.body.chunk;
-        step();
-      }).catch(wait);
+        parts = Math.max(1, Math.ceil(total / CH));
+        pump();
+      }).catch(function(){ setTimeout(start, 3000); });
     }
-    // Never give up on its own: back off, then carry on from the same piece.
-    function wait(){
-      tries++;
-      var d = Math.min(15000, 1000*Math.pow(2, Math.min(tries, 4)));
+    // Several pieces in flight at once: one slow stream under-uses a phone's uplink.
+    function pump(){
+      while(inflight < concurrency && next < parts && !finished){ send(next++); }
+      if(!finished && Object.keys(doneSet).length >= parts) finish();
+    }
+    function send(i){
+      inflight++;
+      var slice = f.slice(i*CH, Math.min((i+1)*CH, f.size));
+      var ctl = null, timer = null;
+      try { ctl = new AbortController(); timer = setTimeout(function(){ try{ ctl.abort(); }catch(e){} }, 120000); } catch(e) {}
+      fetch("/api/rooms/"+S.code+"/upload/"+id+"/part?i="+i, {method:"POST", body: slice, headers:{"content-type":"application/octet-stream"}, signal: ctl ? ctl.signal : undefined})
+        .then(function(res){
+          if(timer) clearTimeout(timer);
+          if(res.ok){ fails = 0; doneSet[i] = 1; setStatus("بنرفع الفيلم… " + pct() + "%"); inflight--; pump(); return; }
+          if(res.status === 404 || res.status === 409 || res.status === 410){ inflight--; restart(); return; }
+          inflight--; retry(i);
+        })
+        .catch(function(){ if(timer) clearTimeout(timer); inflight--; retry(i); });
+    }
+    function retry(i){
+      tries[i] = (tries[i] || 0) + 1;
+      fails++;
+      if(fails > 6 && concurrency > 2){ concurrency = 2; }       // a weak link: stop piling on
+      var d = Math.min(15000, 800 * Math.pow(2, Math.min(tries[i], 4)));
       setStatus("النت بطيء… بنكمل من " + pct() + "%");
-      setTimeout(inited ? step : start, d);
+      setTimeout(function(){ send(i); }, d);
     }
     function restart(){
       // The server restarted and lost the half-uploaded film: send it again from the top.
-      i = 0; inited = false;
+      finished = true;
       setStatus("السيرفر اتعمله ريستارت… بنرفع الفيلم من الأول");
-      setTimeout(start, 1500);
+      setTimeout(function(){
+        finished = false; doneSet = {}; next = 0; inflight = 0; tries = {}; fails = 0; concurrency = 4;
+        start();
+      }, 1500);
     }
-    function step(){
-      if(i*CH >= f.size){ done(); return; }
-      var slice = f.slice(i*CH, Math.min((i+1)*CH, f.size));
-      fetch("/api/rooms/"+S.code+"/upload/"+id+"/part?i="+i, {method:"POST", body: slice, headers:{"content-type":"application/octet-stream"}}).then(function(res){
-        if(res.ok){ tries = 0; i++; setStatus("بنرفع الفيلم… " + pct() + "%"); step(); return; }
-        if(res.status === 404 || res.status === 409 || res.status === 410){ restart(); return; }
-        wait();
-      }).catch(wait);
-    }
-    function done(){
+    function finish(){
+      if(finished) return;
+      finished = true;
       setStatus("بنجهّز الفيلم…");
       api("/api/rooms/"+S.code+"/upload/"+id+"/done", {method:"POST", body:"{}"}).then(function(r2){
         if(r2.status === 200 && r2.body && r2.body.url){ letGo(); playUrl(r2.body.url, false); pushState(); return; }
         if(r2.status === 404 || r2.status === 409){ restart(); return; }
         setStatus("الرفع خلص بس التشغيل مش شغال. جرّب لينك.");
-      }).catch(function(){ setTimeout(done, 3000); });
+      }).catch(function(){ setTimeout(finish, 3000); });
     }
     start();
   }

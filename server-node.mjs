@@ -350,9 +350,15 @@ const server = http.createServer(async (req, res) => {
       const buf = body || Buffer.alloc(0);
       const fd = fs.openSync(rec.path, "r+");
       try { fs.writeSync(fd, buf, 0, buf.length, idx * CH); } finally { fs.closeSync(fd); }
-      rec.got = Math.max(rec.got, idx * CH + buf.length);
+      // Pieces may arrive out of order and in parallel: count what is actually here,
+      // so a late first piece can never make the film look complete.
+      rec.parts = rec.parts || new Map();
+      rec.parts.set(idx, buf.length);
+      let sum = 0;
+      for (const v of rec.parts.values()) sum += v;
+      rec.got = sum;
       rec.at = Date.now();
-      return jsonOut(res, 200, { ok: true, got: rec.got });
+      return jsonOut(res, 200, { ok: true, got: rec.got, pieces: rec.parts.size });
     }
     const upDone = pathname.match(/^\/api\/rooms\/([A-Z0-9]{4,8})\/upload\/([a-z0-9]+)\/done$/);
     if (upDone && req.method === "POST") {
