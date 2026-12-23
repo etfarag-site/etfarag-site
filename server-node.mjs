@@ -247,7 +247,7 @@ async function fetchFilmSource(target, wholeFile) {
   if (!ru) return { r: r, via: "direct" };
   let r2 = null;
   try { r2 = await fetch(ru, { headers: hdr }); } catch (e) { r2 = null; }
-  if (isPage(r2)) return { r: r, via: "direct" };
+  if (isPage(r2)) return { r: r, via: "direct", relay: (r2 ? r2.status + " " + String(r2.headers.get("content-type") || "") : "failed") };
   try { if (r && r.body) await r.body.cancel(); } catch (e) {}
   console.log("relayed", String(target).slice(0, 70));
   return { r: r2, via: "relay" };
@@ -697,7 +697,7 @@ const server = http.createServer(async (req, res) => {
         const ok = pr.ok && pct.indexOf("text/html") < 0;
         try { if (pr.body) await pr.body.cancel(); } catch (e) {}
         console.log("probe", target.slice(0, 60), pr.status, pct.slice(0, 40), ok ? "ok" : "no");
-        return jsonOut(res, 200, { ok: ok, status: pr.status, type: pct.slice(0, 60), via: pg.via });
+        return jsonOut(res, 200, { ok: ok, status: pr.status, type: pct.slice(0, 60), via: pg.via, relay: pg.relay || "not needed" });
       } catch (e) {
         console.log("probe failed", target.slice(0, 60), e && e.message);
         return jsonOut(res, 200, { ok: false, status: 0, type: "unreachable" });
