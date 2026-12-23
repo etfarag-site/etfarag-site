@@ -394,6 +394,13 @@ export default {
       if (!h.get("accept-ranges")) h.set("accept-ranges", "bytes");
       h.set("cache-control", "no-store");
       h.set("x-content-type-options", "nosniff");
+      if (url.searchParams.get("dbg") === "1") {
+        h.set("x-wp-isgoogle", isGoogle ? "1" : "0");
+        h.set("x-wp-relaybase", relayBase ? "1" : "0");
+        h.set("x-wp-secret", rSecret ? "1" : "0");
+        h.set("x-wp-fetchurl", fetchUrl.slice(0, 90));
+        h.set("x-wp-range", upRange || "(none)");
+      }
       return new Response(up.body, { status: up.status, headers: h });
     }
 
