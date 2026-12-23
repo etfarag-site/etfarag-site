@@ -653,6 +653,29 @@ const server = http.createServer(async (req, res) => {
       return serveFilm(req, res, rec);
     }
 
+    // Can this server reach the host at all? The page asks before it sends a whole film to
+    // it: a host that answers the browser can still refuse this server (filebin does), and a
+    // wasted few hundred megabytes is worse than a slow upload.
+    const probeApi = pathname.match(/^\/api\/probe$/);
+    if (probeApi && req.method === "GET") {
+      const me = await worker.fetch(new Request(url.replace(pathname, "/api/me"), { headers }), env);
+      const mj = await me.json().catch(() => ({}));
+      if (mj.role !== "owner") return jsonOut(res, 403, { error: "host_only" });
+      const target = new URL(url).searchParams.get("u") || "";
+      if (!/^https:\/\//i.test(target)) return jsonOut(res, 400, { error: "bad_url" });
+      try {
+        const pr = await fetch(target, { headers: { range: "bytes=0-1023", "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36" } });
+        const pct = String(pr.headers.get("content-type") || "");
+        const ok = pr.ok && pct.indexOf("text/html") < 0;
+        try { if (pr.body) await pr.body.cancel(); } catch (e) {}
+        console.log("probe", target.slice(0, 60), pr.status, pct.slice(0, 40), ok ? "ok" : "no");
+        return jsonOut(res, 200, { ok: ok, status: pr.status, type: pct.slice(0, 60) });
+      } catch (e) {
+        console.log("probe failed", target.slice(0, 60), e && e.message);
+        return jsonOut(res, 200, { ok: false, status: 0, type: "unreachable" });
+      }
+    }
+
     // The room's invite, for the owner: a room opened from «المحفوظات» arrives by code
     // alone, and the invite button still has to hand out a working link.
     const inviteApi = pathname.match(/^\/api\/invite\/([A-Z0-9]{4,8})$/);

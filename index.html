@@ -951,6 +951,13 @@
       var name = encodeURIComponent((f.name || "film.mp4").replace(/[^A-Za-z0-9._-]/g, "_"));
       var fileUrl = HOST + bin + "/" + name;
       fetch(HOST + bin, {mode: "cors"}).then(function(){
+        // A one-kilobyte sentinel first: our server has to be able to read the file back
+        // from the host, or the film would go up for nothing.
+        return fetch(fileUrl.replace(name, "probe.bin"), {method: "POST", mode: "cors", headers: {"content-type": "text/plain"}, body: new Blob(["probe"])});
+      }).then(function(){
+        return api("/api/probe?u=" + encodeURIComponent(fileUrl.replace(name, "probe.bin")));
+      }).then(function(pr){
+        if(!pr || pr.status !== 200 || !pr.body || !pr.body.ok) throw new Error("host not readable by our server");
         var xhr = new XMLHttpRequest();
         xhr.open("POST", fileUrl, true);
         // text/plain is a CORS-safelisted content type: the upload goes without a preflight,
