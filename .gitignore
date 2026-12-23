@@ -7,3 +7,4 @@ worker.mjs
 *.mp4
 *.webm
 .render-env
+.ownerpw
