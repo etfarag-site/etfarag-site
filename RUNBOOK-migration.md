@@ -129,3 +129,11 @@ with a manual deploy. Deno Deploy is the fallback host (20 GiB/month egress).
 - Client: **every** pasted link goes through `fetchFilm()` (YouTube stays an embed); `mediaFail` also falls back to it when a direct link refuses to play.
 - Verified live at 390x844: archive.org mp4 -> progress 0% -> 12% -> saving -> playing; host past 94 s with a seek; guest followed at 96.9 -> 102.9 s (screenshot cloud-browser-20261223-135955.png). His Drive copy still answers "Quota exceeded" -> the page shows the Arabic refusal.
 - Gotchas hit while building: `FETCH_JOBS`, `UP_DIR`, `MAX_FILE` had to be module-level (the handler returns before reaching later declarations), and `driveDirect` had to be duplicated into server-node.mjs because worker.mjs does not export it.
+
+## Free host for a film he owns (2026-12-23 17:14)
+- **pixeldrain** works with our code today: 10 GB per file, no account, no card, no storage limit, direct `https://pixeldrain.com/api/file/<id>`; pixeldrain.com is on 23.175.1.x (not Cloudflare). Free limits: 6 GB download/day, file kept 60 days after the last download. The fetch path rewrites `pixeldrain.com/u/<id>` to the API URL.
+- **Dropbox** works too (2 GB free, no card, `?dl=1` rewrite shipped) — too small for most films.
+- **pCloud** (10 GB free, not Cloudflare) does NOT work today: the share link is a page; it needs a publink parser.
+- **MEGA** cannot work at all: links are client-side encrypted; no plain file URL for a server.
+- Uploads to public hosts must go through the user's own choice (the runtime blocks agent uploads to public hosts); recommend, never upload on his behalf.
+- Note for the retry schedule: this task agent expires 21:27, so wakes stop there.
