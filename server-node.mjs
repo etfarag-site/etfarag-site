@@ -51,6 +51,12 @@ fs.mkdirSync(DATA_DIR, { recursive: true });
 const SNAP = path.join(DATA_DIR, "rooms.json");
 const rooms = new Map(); // code -> { data, instance }
 const uploads = new Map(); // id -> { code, path, size, got, ready, at }
+const UP_DIR = path.join(DATA_DIR, "uploads");
+const CH = 1024 * 1024;                  // upload piece size (announced to the page)
+const MAX_FILE = 700 * 1024 * 1024;      // one film
+const MAX_TOTAL = 1200 * 1024 * 1024;    // all films on local disk together
+const FETCH_JOBS = new Map(); // id -> { code, state, got, total, error }
+const NOT_ALLOWED = /(egybest|cima|akwam|arabseed|faselhd|shahid|moviz|netflix|primevideo|disneyplus|youtube\.com|youtu\.be|hbonmax)/i;
 try {
   const saved = JSON.parse(fs.readFileSync(SNAP, "utf8"));
   for (const [code, data] of Object.entries(saved.rooms || {})) rooms.set(code, { data });
@@ -163,6 +169,25 @@ async function ghAssetUrl(assetId) {
   return loc;
 }
 
+// Drive needs the real confirm token from its "too large to scan" page before any
+// non-browser client can read a public file.
+async function driveDirect(link) {
+  const dm = String(link).match(/drive\.google\.com\/(?:file\/d\/|open\?id=|uc\?(?:[^#]*?&)?id=)([A-Za-z0-9_-]{20,})/);
+  if (!dm) return null;
+  const id = dm[1];
+  let token = "";
+  try {
+    const w = await fetch("https://drive.usercontent.google.com/download?id=" + id + "&export=download", {
+      headers: { "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36" }
+    });
+    const html = await w.text();
+    const m = html.match(/name="uuid"\s+value="([^"]+)"/);
+    if (m && m[1]) token = m[1];
+  } catch (e) {}
+  const base = "https://drive.usercontent.google.com/download?id=" + id + "&export=download";
+  return token ? (base + "&confirm=" + encodeURIComponent(token) + "&uuid=" + encodeURIComponent(token)) : (base + "&confirm=t");
+}
+
 // A film is stored as "<ROOMCODE>__<uploadid>.mp4" so a room can find its film again.
 async function ghFind(id, code) {
   const list = await ghAssets();
@@ -227,11 +252,76 @@ const server = http.createServer(async (req, res) => {
 
     const pathname = new URL(url).pathname;
 
+    // --- fetch a film from a link on the server, then store it like an upload ---
+    const startFetch = pathname.match(/^\/api\/rooms\/([A-Z0-9]{4,8})\/fetch$/);
+    if (startFetch && req.method === "POST") {
+      const me = await worker.fetch(new Request(url.replace(pathname, "/api/me"), { headers }), env);
+      const mj = await me.json().catch(() => ({}));
+      if (mj.role !== "owner") return jsonOut(res, 403, { error: "host_only" });
+      let b = {};
+      try { b = JSON.parse(body ? body.toString("utf8") : "{}"); } catch (e) {}
+      const link = String(b.url || "").trim();
+      if (!/^https?:\/\//i.test(link)) return jsonOut(res, 400, { error: "bad_url" });
+      if (NOT_ALLOWED.test(link)) return jsonOut(res, 400, { error: "not_allowed" });
+      const id = Math.random().toString(36).slice(2, 12);
+      const job = { code: startFetch[1], state: "starting", got: 0, total: 0, error: null, at: Date.now() };
+      FETCH_JOBS.set(id, job);
+      (async () => {
+        let target = link;
+        if (/drive\.google\.com\//i.test(link)) {
+          const d = await driveDirect(link);
+          if (d) target = d;
+        }
+        let r;
+        try {
+          r = await fetch(target, {
+            redirect: "follow",
+            headers: { "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36", accept: "*/*" }
+          });
+        } catch (e) { job.state = "error"; job.error = "unreachable"; return; }
+        const ct = String(r.headers.get("content-type") || "").toLowerCase();
+        if (!r.ok || !r.body || ct.indexOf("text/html") >= 0) { job.state = "error"; job.error = "source_refused"; return; }
+        const len = Number(r.headers.get("content-length") || 0);
+        if (len && len > MAX_FILE) { job.state = "error"; job.error = "too_big"; return; }
+        job.total = len; job.state = "downloading";
+        fs.mkdirSync(UP_DIR, { recursive: true });
+        const file = path.join(UP_DIR, id + ".bin");
+        const ws = fs.createWriteStream(file);
+        let got = 0;
+        try {
+          for await (const chunk of Readable.fromWeb(r.body)) {
+            got += chunk.length;
+            if (got > MAX_FILE) { job.state = "error"; job.error = "too_big"; try { ws.destroy(); fs.unlinkSync(file); } catch (e) {} return; }
+            job.got = got;
+            if (!ws.write(chunk)) await new Promise((res2) => ws.once("drain", res2));
+          }
+          ws.end();
+          await new Promise((res2) => ws.on("finish", res2));
+        } catch (e) {
+          job.state = "error"; job.error = "download_failed";
+          try { ws.destroy(); fs.unlinkSync(file); } catch (e2) {}
+          return;
+        }
+        if (!got) { job.state = "error"; job.error = "empty"; try { fs.unlinkSync(file); } catch (e) {} return; }
+        job.state = "saving"; job.total = job.total || got;
+        let up = null;
+        try { up = await ghUpload(file, startFetch[1] + "__" + id + ".mp4"); } catch (e) {}
+        uploads.set(id, { code: startFetch[1], path: file, size: got, got, ready: true, at: Date.now(), asset: up && up.id });
+        job.size = got; job.state = "ready";
+      })().catch((e) => { console.error("fetch job failed", e && e.message); job.state = "error"; job.error = "failed"; });
+      return jsonOut(res, 200, { id });
+    }
+    const pollFetch = pathname.match(/^\/api\/rooms\/([A-Z0-9]{4,8})\/fetch\/([a-z0-9]+)$/);
+    if (pollFetch && req.method === "GET") {
+      const me = await worker.fetch(new Request(url.replace(pathname, "/api/me"), { headers }), env);
+      const mj = await me.json().catch(() => ({}));
+      if (mj.role !== "owner") return jsonOut(res, 403, { error: "host_only" });
+      const job = FETCH_JOBS.get(pollFetch[2]);
+      if (!job || job.code !== pollFetch[1]) return jsonOut(res, 404, { error: "no_job" });
+      return jsonOut(res, 200, { state: job.state, got: job.got, total: job.total, error: job.error, size: job.size || 0, url: "/api/file/" + pollFetch[2] });
+    }
+
     // --- room-scoped upload of a phone file (chunked, resumable, streamed from disk) ---
-    const UP_DIR = path.join(DATA_DIR, "uploads");
-    const CH = 1024 * 1024;
-    const MAX_FILE = 700 * 1024 * 1024;      // one film
-    const MAX_TOTAL = 1200 * 1024 * 1024;    // all films together
     const upInit = pathname.match(/^\/api\/rooms\/([A-Z0-9]{4,8})\/upload\/init$/);
     if (upInit && req.method === "POST") {
       const me = await worker.fetch(new Request(url.replace(pathname, "/api/me"), { headers }), env);
