@@ -383,6 +383,19 @@ export default {
       let up;
       try {
         up = await fetch(fetchUrl, { redirect: "follow", headers: { range: upRange } });
+        // Google blocks some egress addresses for a busy file and answers with its
+        // "quota exceeded" HTML page. A retry usually leaves through a different address,
+        // so try a few times before giving up on a non-video answer.
+        if (relayBase && rSecret && isGoogle) {
+          for (let attempt = 0; attempt < 4; attempt++) {
+            const ct = String(up.headers.get("content-type") || "").toLowerCase();
+            if (ct.indexOf("text/html") < 0) break;
+            await new Promise(function(r){ setTimeout(r, 120); });
+            const again = await fetch(fetchUrl, { redirect: "follow", headers: { range: upRange } });
+            if (String(again.headers.get("content-type") || "").toLowerCase().indexOf("text/html") < 0) { up = again; break; }
+            up = again;
+          }
+        }
       } catch (e) { return new Response("upstream error", { status: 502 }); }
       if (!up.ok && up.status !== 206) return new Response("upstream " + up.status, { status: 502 });
       const h = new Headers();
