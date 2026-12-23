@@ -803,7 +803,9 @@
     var u = $("#srcInput").value.trim(); if(!u) return;
     var m = u.match(/(?:youtube\.com\/(?:watch\?v=|embed\/|shorts\/|live\/)|youtu\.be\/)([A-Za-z0-9_-]{11})/);
     if(m){ closeAdd(); playYouTube(m[1]); setTimeout(pushState, 800); return; }
-    if(/drive\.google\.com\//i.test(u)){ closeAdd(); fetchFilm(u); return; }
+    // Every link now goes to the server: it fetches the film itself, keeps it, and both
+    // sides play the stored copy. YouTube is the one exception (played as an embed).
+    closeAdd(); fetchFilm(u); return;
     setStatus("بندوّر على الفيديو…");
     api("/api/resolve", {method:"POST", body:JSON.stringify({url:u})}).then(function(r){
       var d = r.body || {};
