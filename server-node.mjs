@@ -224,6 +224,35 @@ async function driveDirect(link) {
   return token ? (base + "&confirm=" + encodeURIComponent(token) + "&uuid=" + encodeURIComponent(token)) : (base + "&confirm=t");
 }
 
+// Some hosts answer this server's address with a web page instead of the file (filebin does).
+// The Cloudflare Worker we already run can read them, so a fetch that comes back as a page is
+// retried through the signed relay. One request carries the whole file: an explicit range end
+// is passed through untouched, while a bare range is chunked by the relay for Drive.
+const RELAY_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36";
+function relayFor(target) {
+  const base = String(VARS.CF_RELAY || "").trim();
+  const sec = String(VARS.RELAY_SECRET || "").trim();
+  if (!base || !sec) return null;
+  const sig = crypto.createHmac("sha256", sec).update("relay:" + target).digest("base64url");
+  return base + "?u=" + encodeURIComponent(target) + "&s=" + sig;
+}
+const isPage = (r) => !r || !r.ok || String(r.headers.get("content-type") || "").toLowerCase().indexOf("text/html") >= 0;
+async function fetchFilmSource(target, wholeFile) {
+  const hdr = { "user-agent": RELAY_UA, accept: "*/*" };
+  if (wholeFile) hdr.range = "bytes=0-2147483647";
+  let r = null;
+  try { r = await fetch(target, { redirect: "follow", headers: hdr }); } catch (e) { r = null; }
+  if (!isPage(r)) return { r: r, via: "direct" };
+  const ru = relayFor(target);
+  if (!ru) return { r: r, via: "direct" };
+  let r2 = null;
+  try { r2 = await fetch(ru, { headers: hdr }); } catch (e) { r2 = null; }
+  if (isPage(r2)) return { r: r, via: "direct" };
+  try { if (r && r.body) await r.body.cancel(); } catch (e) {}
+  console.log("relayed", String(target).slice(0, 70));
+  return { r: r2, via: "relay" };
+}
+
 // A film is stored as "<ROOMCODE>__<uploadid>.mp4" so a room can find its film again.
 async function ghFind(id, code) {
   const list = await ghAssets();
@@ -529,13 +558,10 @@ const server = http.createServer(async (req, res) => {
           if (/dropbox\.com\//i.test(link) && !/[?&]dl=1/.test(link)) target = link + (link.indexOf("?") >= 0 ? "&dl=1" : "?dl=1");
           if (/1drv\.ms|onedrive\.live\.com/i.test(link) && !/download=1/.test(link)) target = link + (link.indexOf("?") >= 0 ? "&download=1" : "?download=1");
         }
-        let r;
-        try {
-          r = await fetch(target, {
-            redirect: "follow",
-            headers: { "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36", accept: "*/*" }
-          });
-        } catch (e) { job.state = "error"; job.error = "unreachable"; return; }
+        const src = await fetchFilmSource(target, true);
+        const r = src.r;
+        job.via = src.via;
+        if (!r) { job.state = "error"; job.error = "unreachable"; return; }
         const ct = String(r.headers.get("content-type") || "").toLowerCase();
         if (!r.ok || !r.body || ct.indexOf("text/html") >= 0) {
           job.state = "error"; job.error = "source_refused";
@@ -664,12 +690,14 @@ const server = http.createServer(async (req, res) => {
       const target = new URL(url).searchParams.get("u") || "";
       if (!/^https:\/\//i.test(target)) return jsonOut(res, 400, { error: "bad_url" });
       try {
-        const pr = await fetch(target, { headers: { range: "bytes=0-1023", "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36" } });
+        const pg = await fetchFilmSource(target, false);
+        const pr = pg.r;
+        if (!pr) return jsonOut(res, 200, { ok: false, status: 0, type: "unreachable" });
         const pct = String(pr.headers.get("content-type") || "");
         const ok = pr.ok && pct.indexOf("text/html") < 0;
         try { if (pr.body) await pr.body.cancel(); } catch (e) {}
         console.log("probe", target.slice(0, 60), pr.status, pct.slice(0, 40), ok ? "ok" : "no");
-        return jsonOut(res, 200, { ok: ok, status: pr.status, type: pct.slice(0, 60) });
+        return jsonOut(res, 200, { ok: ok, status: pr.status, type: pct.slice(0, 60), via: pg.via });
       } catch (e) {
         console.log("probe failed", target.slice(0, 60), e && e.message);
         return jsonOut(res, 200, { ok: false, status: 0, type: "unreachable" });
