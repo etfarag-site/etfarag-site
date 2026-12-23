@@ -89,3 +89,11 @@ with a manual deploy. Deno Deploy is the fallback host (20 GiB/month egress).
 - Invite: `inviteFor(code, SESSION_SECRET)`; `join` accepts the stored invite or the derived one and adopts the derived one (fix 02795bd). Anonymous `GET /api/file/:id` returns 404 when the file is gone, 403 when it exists — handy probe after a restart.
 - Verified: 272 MiB up in 24.9 s, sha256 identical; guest 206; other-room guest 403; UI path at 390x844 with a 20 MB file (cloud-browser upload-file caps at 25 MiB, so the large path is scripted).
 - Drive: cooling does not help. After 13 quiet minutes the copy still answered "Quota exceeded" HTML at 1 KB–10 MB ranges (with `confirm=t`).
+
+## Restart / slow-link hardening (build 1798029397646, live 2026-12-23 15:36)
+- Upload pieces are now **1 MB**, and the server announces the size (`chunk`) so the page and the server can never disagree. `server.requestTimeout = 0`, `headersTimeout = 120000` so a slow phone piece is never cut.
+- The page's upload retries **forever** with capped backoff; on 404/409/410 it re-inits and re-sends from piece 0 (a restart forgets uploads); it holds a screen wake lock for the duration.
+- A restart forgets every room. The worker now rebuilds a room on any request for its code when the requester is the owner (`initRoom` + one retry), so an open host page reconnects by itself.
+- If the film's `/api/file/:id` answers 404, `srcGone()` replaces the status with the Arabic "film was wiped, pick it again" line.
+- Verified live: 20 MB through the phone UI (1 MB pieces) playing; restart with the room open → room back at 200 by itself, file 404, Arabic message shown (screenshot cloud-browser-20261223-123553.png).
+- Symptom to remember: «النت قطع… بنحاول تاني (N)» was the **upload** retry counter, not the room connection; the room poll already retried forever.
