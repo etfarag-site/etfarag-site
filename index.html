@@ -642,6 +642,9 @@
 
   function poll(){
     if(!S.code){ setTimeout(poll, 1500); return; }
+    // While a film is going up, the upload owns the connections: a phone browser allows
+    // only a handful per host, and the room poll would take one every couple of seconds.
+    if(S.uploading){ setTimeout(poll, 2000); return; }
     api("/api/rooms/"+S.code+"/chat?since=0").then(function(r){
       if(r.status !== 200) return;
       var b = r.body || {};
@@ -856,6 +859,7 @@
     var isPhone = /iPhone|iPad|iPod|Android/i.test(navigator.userAgent) || Math.min(screen.width || 999, screen.height || 999) < 500;
     var MAXC = isPhone ? 6 : 8;
     var doneSet = {}, inflight = 0, next = 0, tries = {}, fails = 0, concurrency = MAXC, finished = false;
+    S.uploading = true;
     setStatus("بنرفع الفيلم… 0%");
     // A long upload must not be suspended when the phone screen dims.
     function keepAwake(){
@@ -865,7 +869,7 @@
         }
       }catch(e){}
     }
-    function letGo(){ try{ if(lock) lock.release(); }catch(e){} lock = null; }
+    function letGo(){ S.uploading = false; try{ if(lock) lock.release(); }catch(e){} lock = null; }
     function pct(){ return Math.round(Object.keys(doneSet).length * 100 / parts); }
     function start(){
       keepAwake();
