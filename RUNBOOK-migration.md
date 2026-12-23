@@ -97,3 +97,12 @@ with a manual deploy. Deno Deploy is the fallback host (20 GiB/month egress).
 - If the film's `/api/file/:id` answers 404, `srcGone()` replaces the status with the Arabic "film was wiped, pick it again" line.
 - Verified live: 20 MB through the phone UI (1 MB pieces) playing; restart with the room open → room back at 200 by itself, file 404, Arabic message shown (screenshot cloud-browser-20261223-123553.png).
 - Symptom to remember: «النت قطع… بنحاول تاني (N)» was the **upload** retry counter, not the room connection; the room poll already retried forever.
+
+## Drive links: confirm token (2026-12-23 15:40, build 1798029803557)
+- `confirm=t` was wrong. Google's "too large to scan" page carries `name="uuid" value="..."`; the real URL is
+  `https://drive.usercontent.google.com/download?id=<ID>&export=download&confirm=<uuid>&uuid=<uuid>`.
+- With that token a plain client gets **206 video/mp4** and the full length (his copy: 309,421,398 bytes). Verified twice from this sandbox.
+- A **browser** gets the "virus scan warning" page instead, even with the token (tested on two cloud-browser IPs) -> direct `<video src>` on a large Drive file does not work. Google's per-file quota ("Too many users have viewed...") also flaps and our tests exhaust it.
+- Shipped anyway, as a best-effort layer: `driveDirect()` mints the token; `/api/resolve` returns `{direct:true}`; the page keeps the Drive link in room state and each viewer resolves + plays it itself; `mediaFail` falls back once to `/api/media`. The proxy now tokenises Drive targets and skips the CF relay when it has a token.
+- Not verified playing in a browser; the honest line for the user is that Google blocks a large Drive file in a browser and the in-room upload is the route that works.
+- Durability research (not built): R2 needs a card; B2 first 10 GB free, "no credit card required", Range + presigned URLs, 3x-storage free egress; Supabase 1 GB/5 GB per month and pauses; GCS needs billing. B2 is the candidate.
