@@ -121,3 +121,11 @@ with a manual deploy. Deno Deploy is the fallback host (20 GiB/month egress).
 - Zero-disk streaming into that single POST works: 900 MiB generated stream -> 201 in 27.8 s (32 MB/s), RSS flat at 107 MB. A real 784 MB file uploaded in 25.6 s (29 MB/s). Both test assets deleted afterwards.
 - Therefore: with a straight-through pipe the cap becomes **2 GB per asset** (GitHub's hard limit) at the cost of no resume (a drop restarts the whole film) and higher AUP exposure. 10 GB films are impossible on GitHub.
 - Recommendation on record: keep the resumable disk path at 700 MB; use Backblaze B2 (10 GB free, presigned URLs) for anything larger. The live cap was NOT changed.
+
+## Paste a link -> server fetches the film (2026-12-23 17:00, build 1798034166616, live)
+- `POST /api/rooms/:code/fetch {url}` (owner only) starts a job: Drive links go through `driveDirect()` (uuid confirm token), everything else straight through with a browser UA. Streams to `DATA_DIR/uploads/<id>.bin` with progress, then `ghUpload()` like a phone upload, then the client sets the room state.
+- `GET /api/rooms/:code/fetch/:id` -> `{state: starting|downloading|saving|ready|error, got, total, error}`. Client polls every 1.5 s and shows «بينزّل الفيلم… N%» / «بيحفظ الفيلم…», with plain Arabic failures (source_refused, too_big, unreachable, not_allowed, download_failed).
+- Known streaming/piracy hosts are refused (`NOT_ALLOWED`): egybest, cima, akwam, arabseed, faselhd, shahid, moviz, netflix, primevideo, disneyplus, youtube, youtu.be.
+- Client: **every** pasted link goes through `fetchFilm()` (YouTube stays an embed); `mediaFail` also falls back to it when a direct link refuses to play.
+- Verified live at 390x844: archive.org mp4 -> progress 0% -> 12% -> saving -> playing; host past 94 s with a seek; guest followed at 96.9 -> 102.9 s (screenshot cloud-browser-20261223-135955.png). His Drive copy still answers "Quota exceeded" -> the page shows the Arabic refusal.
+- Gotchas hit while building: `FETCH_JOBS`, `UP_DIR`, `MAX_FILE` had to be module-level (the handler returns before reaching later declarations), and `driveDirect` had to be duplicated into server-node.mjs because worker.mjs does not export it.
