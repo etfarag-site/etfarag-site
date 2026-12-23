@@ -106,3 +106,12 @@ with a manual deploy. Deno Deploy is the fallback host (20 GiB/month egress).
 - Shipped anyway, as a best-effort layer: `driveDirect()` mints the token; `/api/resolve` returns `{direct:true}`; the page keeps the Drive link in room state and each viewer resolves + plays it itself; `mediaFail` falls back once to `/api/media`. The proxy now tokenises Drive targets and skips the CF relay when it has a token.
 - Not verified playing in a browser; the honest line for the user is that Google blocks a large Drive file in a browser and the in-room upload is the route that works.
 - Durability research (not built): R2 needs a card; B2 first 10 GB free, "no credit card required", Range + presigned URLs, 3x-storage free egress; Supabase 1 GB/5 GB per month and pauses; GCS needs billing. B2 is the candidate.
+
+## Durable films on GitHub release assets (2026-12-23 16:22, live)
+- Films live in a **private** repo we own: `etfarag-site/etfarag-media`, release tag `films`, asset name `<ROOMCODE>__<uploadid>.mp4`.
+- Server (`server-node.mjs`): `/upload/:id/done` streams the finished file to GitHub (`uploads.github.com`, streams from disk, no full read into RAM) and answers `durable:true/false`. `/api/file/:id` serves the local copy when it exists, otherwise resolves the asset (API 302 -> signed URL, cached 40 min) and pipes the requested Range. If the disk copy is gone, the room's film is found again by asset name.
+- Room restore: on `GET /api/rooms/:code/(state|chat)` when the state has no `src` and the caller is the owner, the server looks for `<CODE>__*` and writes the state back — so a restart puts the film back by itself.
+- Credentials: Render **Environment Group `etfarag-films`** (GH_TOKEN, GH_REPO, GH_TAG) linked to the service; the server also reads `/etc/secrets/*.env` if present.
+- Render UI lesson: the env editor and Secret Files modal ignore programmatic input. The **Environment Groups** form accepts the native value setter (`Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set`) plus `input`/`change` events, then "Create Environment Group" and "Link, rebuild, and deploy".
+- Verified: phone UI upload -> `durable:true` -> dashboard restart -> owner poll restored the film -> host played (seek to 60 s) -> guest joined and played at 390x844 (screenshot cloud-browser-20261223-132215.png).
+- Risk recorded: GitHub's AUP forbids using the service as a CDN; fine at two viewers a night, not for routine streaming. B2 (10 GB free, no card) is the fallback if this becomes routine.
