@@ -203,6 +203,106 @@ async function ghFind(id, code) {
   return null;
 }
 
+/* ---------- the public film link ----------
+   A film the site stores gets a link of its own: /s/<token> is a one-screen player page
+   and /v/<token> is the film itself with Range. No login, no room - whoever holds the
+   link can watch, and nobody who does not hold it can guess it. The token is derived
+   from the film id (<id>.<hmac>), so the same film always has the same link and a
+   restart cannot lose it: there is no table to keep. */
+const SHARE_SECRET = String(VARS.SESSION_SECRET || "") + "|etfarag-share";
+function shareToken(fid) {
+  const mac = crypto.createHmac("sha256", SHARE_SECRET).update("share:" + fid).digest("base64url").slice(0, 24);
+  return fid + "." + mac;
+}
+function shareFid(token) {
+  const m = /^([a-z0-9]{4,24})\.([A-Za-z0-9_-]{24})$/.exec(String(token || ""));
+  if (!m) return null;
+  const want = Buffer.from(shareToken(m[1]));
+  const got = Buffer.from(m[0]);
+  if (want.length !== got.length || !crypto.timingSafeEqual(want, got)) return null;
+  return m[1];
+}
+
+function sharePageHtml(token, size) {
+  if (!token) {
+    return '<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8">'
+      + '<meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex">'
+      + '<title>الفيلم مش موجود</title><style>body{background:#0b0b0b;color:#eee;font-family:system-ui,sans-serif;'
+      + 'display:flex;align-items:center;justify-content:center;height:100vh;margin:0;text-align:center}'
+      + 'p{opacity:.75;font-size:15px;line-height:1.8}</style></head><body><div><h2>الفيلم مش موجود</h2>'
+      + '<p>اللينك غلط أو الفيلم اتشال من السيرفر.<br>اطلب لينك جديد من صاحب الفيلم.</p></div></body></html>';
+  }
+  const mb = size ? Math.round(size / (1024 * 1024)) : 0;
+  const sizeLine = mb ? (mb + " ميجا") : "";
+  return '<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8">'
+    + '<meta name="viewport" content="width=device-width,initial-scale=1">'
+    + '<meta name="robots" content="noindex">'
+    + '<meta property="og:title" content="فيلم">'
+    + '<meta property="og:description" content="اضغط وشغّل الفيلم. مش محتاج حساب.">'
+    + '<meta property="og:type" content="video.other">'
+    + '<title>فيلم</title><style>'
+    + 'html,body{margin:0;background:#0b0b0b;color:#eee;font-family:system-ui,-apple-system,"Segoe UI",sans-serif}'
+    + '.wrap{max-width:900px;margin:0 auto;padding:10px 10px 28px}'
+    + 'video{width:100%;max-height:78vh;background:#000;border-radius:14px;display:block}'
+    + 'h1{font-size:17px;font-weight:600;margin:14px 4px 4px}'
+    + '.muted{opacity:.6;font-size:13px;margin:0 4px 14px}'
+    + 'a.dl{display:inline-block;color:#0b0b0b;background:#eee;text-decoration:none;font-size:14px;'
+    + 'padding:11px 18px;border-radius:999px;margin:0 4px}'
+    + '</style></head><body><div class="wrap">'
+    + '<video id="v" controls playsinline preload="metadata" src="/v/' + token + '"></video>'
+    + '<h1>الفيلم</h1>'
+    + '<p class="muted">' + (sizeLine ? sizeLine + " · " : "") + 'شغّله من الزرار اللي تحت، أو حمّله.</p>'
+    + '<a class="dl" href="/v/' + token + '" download>حمّل الفيلم</a>'
+    + '</div></body></html>';
+}
+
+// A film record this process can serve: the local disk copy when it still has one,
+// otherwise the durable GitHub asset with the same id.
+async function filmRec(fid) {
+  const rec = uploads.get(fid);
+  if (rec && rec.ready) return rec;
+  let asset = null;
+  try { asset = await ghFind(fid, null); } catch (e) { asset = null; }
+  if (!asset || !asset.id) return null;
+  const made = { code: String(asset.name || "").split("__")[0], size: asset.size, ready: true, asset: asset.id, at: Date.now() };
+  uploads.set(fid, made);
+  return made;
+}
+
+// Serve a film with the Range the caller asked for, from disk or from the store.
+async function serveFilm(req, res, rec) {
+  const total = Number(rec.size) || 0;
+  const rg = /^bytes=(\d+)-(\d*)$/.exec(String(req.headers.range || "").trim());
+  let start = 0, end = total - 1;
+  if (rg) { start = Number(rg[1]); if (rg[2]) end = Math.min(Number(rg[2]), total - 1); }
+  if (!total) return jsonOut(res, 404, { error: "no_file" });
+  if (start >= total) { res.writeHead(416, { "content-range": "bytes */" + total }); return res.end(); }
+  const head = {
+    "content-type": "video/mp4",
+    "content-length": String(end - start + 1),
+    "accept-ranges": "bytes",
+    "content-range": "bytes " + start + "-" + end + "/" + total,
+    "cache-control": "no-store",
+  };
+  if (!fs.existsSync(rec.path || "")) {
+    const gid = rec.asset;
+    const loc = gid ? await ghAssetUrl(gid) : null;
+    if (!loc) return jsonOut(res, 404, { error: "no_file" });
+    let up;
+    try { up = await fetch(loc, { headers: { range: "bytes=" + start + "-" + end } }); }
+    catch (e) { return jsonOut(res, 502, { error: "upstream" }); }
+    if (up.status !== 206 && up.status !== 200) { ghUrlCache.delete(gid); return jsonOut(res, 502, { error: "upstream" }); }
+    res.writeHead(rg ? 206 : 200, head);
+    if (req.method === "HEAD") { try { up.body?.cancel(); } catch (e) {} return res.end(); }
+    return pipeline(Readable.fromWeb(up.body), res).catch(() => { try { res.end(); } catch (e) {} });
+  }
+  res.writeHead(rg ? 206 : 200, head);
+  if (req.method === "HEAD") return res.end();
+  const stream = fs.createReadStream(rec.path, { start: start, end: end });
+  stream.on("error", () => { try { res.end(); } catch (e) {} });
+  return stream.pipe(res);
+}
+
 /* ---------- Durable Object shim ---------- */
 class MemStorage {
   constructor(holder) { this.holder = holder; }
@@ -353,8 +453,26 @@ const server = http.createServer(async (req, res) => {
         const ct = String(r.headers.get("content-type") || "").toLowerCase();
         if (!r.ok || !r.body || ct.indexOf("text/html") >= 0) {
           job.state = "error"; job.error = "source_refused";
+          // Name the reason, not just the status: a Drive quota page, a dead one-download
+          // link and a Cloudflare wall all arrive as "an HTML page", and the page has to be
+          // able to tell him which one he is looking at.
+          let reason = "html_page";
+          if (r.status === 404) reason = "not_found";
+          else if (r.status === 410) reason = "expired";
+          else if (r.status === 401 || r.status === 403) reason = "blocked";
+          else if (r.status === 429) reason = "busy";
+          else if (r.status >= 500) reason = "host_down";
+          let head = "";
+          const clen = Number(r.headers.get("content-length") || 0);
+          if (ct.indexOf("text/html") >= 0 && (!clen || clen < 400000)) {
+            try { head = (await r.text()).slice(0, 6000); } catch (e) { head = ""; }
+            if (/quota|too many users have (viewed|downloaded)|limit exceeded/i.test(head)) reason = "quota";
+            else if (/Just a moment|cf-browser-verification|Enable JavaScript and cookies|challenge-platform/i.test(head)) reason = "cloudflare";
+            else if (/sign in|Sign in|login|تسجيل الدخول/i.test(head) && reason === "html_page") reason = "blocked";
+          }
+          job.reason = reason;
           job.detail = "status " + r.status + ", " + (ct || "no content-type");
-          console.log("fetch refused:", linkHost, job.detail);
+          console.log("fetch refused:", linkHost, reason, job.detail);
           return;
         }
         const len = Number(r.headers.get("content-length") || 0);
@@ -395,7 +513,7 @@ const server = http.createServer(async (req, res) => {
       if (mj.role !== "owner") return jsonOut(res, 403, { error: "host_only" });
       const job = FETCH_JOBS.get(pollFetch[2]);
       if (!job || job.code !== pollFetch[1]) return jsonOut(res, 404, { error: "no_job" });
-      return jsonOut(res, 200, { state: job.state, got: job.got, total: job.total, error: job.error, size: job.size || 0, host: job.host || "", detail: job.detail || "", url: "/api/file/" + pollFetch[2] });
+      return jsonOut(res, 200, { state: job.state, got: job.got, total: job.total, error: job.error, reason: job.reason || "", size: job.size || 0, host: job.host || "", detail: job.detail || "", url: "/api/file/" + pollFetch[2] });
     }
 
     // --- room-scoped upload of a phone file (chunked, resumable, streamed from disk) ---
@@ -458,69 +576,51 @@ const server = http.createServer(async (req, res) => {
       await putRoomFilm(upDone[1], upDone[2]);
       return jsonOut(res, 200, { url: "/api/file/" + upDone[2], size: rec.size, durable });
     }
+    // A stored film, for the two people in the room. Being in the room is the permission here.
     const fileGet = pathname.match(/^\/api\/file\/([a-z0-9]+)$/);
     if (fileGet && (req.method === "GET" || req.method === "HEAD")) {
-      const fid = fileGet[1];
-      let rec = uploads.get(fid);
-      let asset = null;
-      if (!rec || !rec.ready) {
-        // The disk copy is gone (a restart). The film lives on as a GitHub release asset,
-        // so look it up and serve it from there.
-        try { asset = await ghFind(fid, null); } catch (e) { asset = null; }
-        if (asset && asset.id) {
-          rec = { code: String(asset.name || "").split("__")[0], size: asset.size, ready: true, asset: asset.id, at: Date.now() };
-          uploads.set(fid, rec);
-        }
-      }
-      if (!rec || !rec.ready) return jsonOut(res, 404, { error: "no_file" });
+      const rec = await filmRec(fileGet[1]);
+      if (!rec) return jsonOut(res, 404, { error: "no_file" });
       const me = await worker.fetch(new Request(url.replace(pathname, "/api/me"), { headers }), env);
       const mj = await me.json().catch(() => ({}));
       const member = mj.role === "owner" || (mj.role === "guest" && String(mj.code || "").toUpperCase() === rec.code);
       if (!member) return jsonOut(res, 403, { error: "not_invited" });
-      if (!fs.existsSync(rec.path || "")) {
-        const gid = rec.asset || (asset && asset.id);
-        const loc = gid ? await ghAssetUrl(gid) : null;
-        if (!loc) return jsonOut(res, 404, { error: "no_file" });
-        const total0 = rec.size;
-        let s0 = 0, e0 = total0 - 1;
-        const rg0 = /^bytes=(\d+)-(\d*)$/.exec(String(req.headers.range || "").trim());
-        if (rg0) { s0 = Number(rg0[1]); if (rg0[2]) e0 = Math.min(Number(rg0[2]), total0 - 1); }
-        if (s0 >= total0) { res.writeHead(416, { "content-range": "bytes */" + total0 }); return res.end(); }
-        let up;
-        try { up = await fetch(loc, { headers: { range: "bytes=" + s0 + "-" + e0 } }); }
-        catch (e) { return jsonOut(res, 502, { error: "upstream" }); }
-        if (up.status !== 206 && up.status !== 200) {
-          ghUrlCache.delete(gid);
-          return jsonOut(res, 502, { error: "upstream" });
-        }
-        res.writeHead(rg0 ? 206 : 200, {
-          "content-type": "video/mp4",
-          "content-length": String(e0 - s0 + 1),
-          "accept-ranges": "bytes",
-          "content-range": "bytes " + s0 + "-" + e0 + "/" + total0,
-          "cache-control": "no-store",
-        });
-        if (req.method === "HEAD") { try { up.body?.cancel(); } catch (e) {} return res.end(); }
-        return pipeline(Readable.fromWeb(up.body), res).catch(() => { try { res.end(); } catch (e) {} });
+      return serveFilm(req, res, rec);
+    }
+
+    // --- the public film link: /s/<token> is the player page, /v/<token> is the film ---
+    const sharePage = pathname.match(/^\/s\/([A-Za-z0-9._-]{3,90})$/);
+    if (sharePage && (req.method === "GET" || req.method === "HEAD")) {
+      const token = sharePage[1];
+      const fid = shareFid(token);
+      const rec = fid ? await filmRec(fid) : null;
+      res.writeHead(rec ? 200 : 404, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "x-robots-tag": "noindex" });
+      return res.end(req.method === "HEAD" ? undefined : sharePageHtml(rec ? token : null, rec ? rec.size : 0));
+    }
+    const shareRaw = pathname.match(/^\/v\/([A-Za-z0-9._-]{3,90})$/);
+    if (shareRaw && (req.method === "GET" || req.method === "HEAD")) {
+      // Link-preview crawlers ask for the whole file. Answering them would stream a few
+      // hundred megabytes to a bot that hangs up after the first byte, so they get nothing.
+      if (/(whatsapp|facebookexternalhit|telegrambot|twitterbot|slackbot|discordbot|linkedinbot|pinterest|googlebot|bingbot|embedly|vkshare)/i.test(String(req.headers["user-agent"] || ""))) {
+        res.writeHead(204, { "cache-control": "no-store" });
+        return res.end();
       }
-      const total = rec.size;
-      let start = 0, end = total - 1;
-      const rg = String(req.headers.range || "");
-      const mm = /^bytes=(\d+)-(\d*)$/.exec(rg.trim());
-      if (mm) { start = Number(mm[1]); if (mm[2]) end = Math.min(Number(mm[2]), total - 1); }
-      if (start >= total) { res.writeHead(416, { "content-range": "bytes */" + total }); return res.end(); }
-      const len = end - start + 1;
-      res.writeHead(mm ? 206 : 200, {
-        "content-type": "video/mp4",
-        "content-length": String(len),
-        "accept-ranges": "bytes",
-        "content-range": "bytes " + start + "-" + end + "/" + total,
-        "cache-control": "no-store",
-      });
-      if (req.method === "HEAD") return res.end();
-      const stream = fs.createReadStream(rec.path, { start, end });
-      stream.on("error", () => { try { res.end(); } catch (e) {} });
-      return stream.pipe(res);
+      const fid = shareFid(shareRaw[1]);
+      const rec = fid ? await filmRec(fid) : null;
+      if (!rec) { res.writeHead(404, { "content-type": "text/plain; charset=utf-8" }); return res.end("no film"); }
+      return serveFilm(req, res, rec);
+    }
+    // The room asks for its film's public link. Owner, or the guest in that same room.
+    const shareApi = pathname.match(/^\/api\/share\/([a-z0-9]+)$/);
+    if (shareApi && req.method === "GET") {
+      const rec = await filmRec(shareApi[1]);
+      if (!rec) return jsonOut(res, 404, { error: "no_file" });
+      const me = await worker.fetch(new Request(url.replace(pathname, "/api/me"), { headers }), env);
+      const mj = await me.json().catch(() => ({}));
+      const member = mj.role === "owner" || (mj.role === "guest" && String(mj.code || "").toUpperCase() === rec.code);
+      if (!member) return jsonOut(res, 403, { error: "not_invited" });
+      const token = shareToken(shareApi[1]);
+      return jsonOut(res, 200, { token: token, path: "/s/" + token, url: proto + "://" + host + "/s/" + token, size: rec.size });
     }
 
     // Serve the two browser libraries from this host instead of public CDNs:

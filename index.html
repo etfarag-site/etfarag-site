@@ -192,6 +192,7 @@
         <button class="chip livechip" id="liveChip" type="button"><span class="dot"></span><span id="liveCount">1</span>&nbsp;متصل</button>
         <button class="chip livechip hidden" id="btnOpenAdd" type="button">شغّل +</button>
         <button class="btn ghost small" id="btnCopyLink" title="انسخ لينك الدعوة">دعوة</button>
+        <button class="btn ghost small hidden" id="btnFilmLink" title="لينك الفيلم">لينك الفيلم</button>
       </div>
     </div>
 
@@ -254,6 +255,20 @@
     <div id="peopleList" class="peopleList"></div>
   </div>
 </div>
+  <div id="linkBackdrop" class="backdrop hidden"></div>
+  <div id="linkSheet" class="sheet hidden">
+    <div class="sheetHead">
+      <strong style="font-size:15px">لينك الفيلم</strong>
+      <button class="btn ghost small" id="btnCloseLink" type="button">قفل</button>
+    </div>
+    <p class="hint">اللينك ده بيفتح الفيلم عند أي حد تبعتهوله، من غير حساب ومن غير ما يعمل حاجة.</p>
+    <input class="field" id="filmLinkInput" readonly style="font-size:13px;direction:ltr;text-align:left">
+    <div class="row" style="margin-top:10px">
+      <button class="btn primary" id="btnCopyFilmLink" type="button">انسخ اللينك</button>
+      <button class="btn ghost" id="btnSendFilmLink" type="button">ابعته واتساب</button>
+    </div>
+  </div>
+
 <div class="toast" id="toast"></div>
 
 <script src="https://www.youtube.com/iframe_api"></script>
@@ -285,7 +300,7 @@
   var video = $("#player"), ytHost = $("#ytHost");
 
   function toast(t){ var el=$("#toast"); el.textContent=t; el.classList.add("show"); clearTimeout(el._t); el._t=setTimeout(function(){el.classList.remove("show");},2400); }
-  function setStatus(t){ statusEl.textContent = t || ""; }
+  function setStatus(t){ statusEl.textContent = t || ""; refreshFilmLink(); }
   document.addEventListener("focusin", function(e){
     if(e.target && (e.target.id === "chatInput" || e.target.id === "srcInput" || e.target.id === "codeInput")){
       setTimeout(function(){
@@ -584,6 +599,45 @@
     S.retries = 0;
     loadVideo(viaProxy ? ("/api/media?c=" + encodeURIComponent(S.code || "") + "&u=" + encodeURIComponent(u)) : u);
   }
+  // Which host is this, in Arabic, and why did it refuse? A Drive quota page, a dead
+  // one-download link and a Cloudflare wall are three different problems for him.
+  function hostName(h){
+    h = String(h || "").toLowerCase();
+    if(!h) return "المصدر";
+    if(h.indexOf("drive.google") >= 0 || h.indexOf("googleusercontent") >= 0) return "جوجل درايف";
+    if(h.indexOf("dropbox") >= 0) return "دروبوكس";
+    if(h.indexOf("pixeldrain") >= 0) return "بيكسل درين";
+    if(h.indexOf("wortrans") >= 0) return "ورت رانس";
+    if(h.indexOf("1drv") >= 0 || h.indexOf("onedrive") >= 0) return "ون درايف";
+    if(h.indexOf("mediafire") >= 0) return "ميديافاير";
+    if(h.indexOf("mega.") >= 0) return "ميجا";
+    return h.replace(/^www\./, "");
+  }
+  function fetchErrorText(d){
+    var host = hostName(d.host);
+    if(d.error === "too_big") return "الفيلم أكبر من ٧٠٠ ميجا. استخدم ملف أصغر.";
+    if(d.error === "not_allowed") return "اللينك ده مش مسموح.";
+    if(d.error === "unreachable") return "مش قادر أوصل لـ" + host + ". اتأكد إن اللينك مفتوح لأي حد (مش خاص).";
+    if(d.error === "download_failed") return "التنزيل من " + host + " قطع في النص. جرّب تاني.";
+    if(d.error === "empty") return host + " رجّع ملف فاضي. جرّب لينك تاني.";
+    if(d.error === "source_refused"){
+      var why;
+      var r = d.reason || "";
+      if(r === "quota") why = "اللينك ده وصل لحد التنزيلات المسموح بيها";
+      else if(r === "not_found") why = "الملف مش موجود أو اللينك اتغيّر";
+      else if(r === "expired") why = "اللينك انتهت صلاحيته";
+      else if(r === "blocked") why = "الموقع بيرفض التنزيل من سيرفر (محتاج تسجيل دخول)";
+      else if(r === "cloudflare") why = "الموقع واقف ورا حماية كلاودفلير، ومش بيتفتح من مصر";
+      else if(r === "busy") why = "الموقع مشغول دلوقتي (طلبات كتير)";
+      else if(r === "host_down") why = "الموقع نفسه واقع";
+      else why = "رجّع صفحة ويب بدل الفيلم، مش ملف فيديو";
+      var hint = (r === "quota" && host === "جوجل درايف")
+        ? " نزّل الفيلم على تليفونك وارفعه من «شغّل +» مرة واحدة، وبعدها ابعت لينك الفيلم من جوه الأوضة."
+        : " جرّب لينك تاني، أو ارفع الفيلم من تليفونك من «شغّل +».";
+      return host + " رفض تنزيل الفيلم: " + why + "." + hint;
+    }
+    return "التنزيل من " + host + " مش شغال. جرّب تاني.";
+  }
   // Paste a link and the server fetches the film itself, then stores it like an upload.
   // Same progress, same durability, nothing for him to do but wait.
   function fetchFilm(link){
@@ -607,15 +661,7 @@
               return;
             }
             if(d.state === "error"){
-              var m = {
-                too_big: "الفيلم أكبر من ٧٠٠ ميجا. استخدم ملف أصغر.",
-                source_refused: "المصدر رفض التنزيل" + (d.host ? " (" + d.host + (d.detail ? " · " + d.detail : "") + ")" : "") + ". اللينك مش متاح أو خلص عدد التنزيلات. جرّب لينك تاني.",
-                unreachable: "مش قادر أوصل للّينك. اتأكد إنه شغال.",
-                not_allowed: "اللينك ده مش مسموح.",
-                download_failed: "التنزيل قطع في النص. جرّب تاني.",
-                empty: "اللينك رجّع ملف فاضي."
-              };
-              setStatus(m[d.error] || "التنزيل مش شغال. جرّب تاني.");
+              setStatus(fetchErrorText(d));
               return;
             }
             var pct = d.total ? Math.min(99, Math.round(d.got*100/d.total)) : 0;
@@ -817,6 +863,10 @@
     var u = $("#srcInput").value.trim(); if(!u) return;
     var m = u.match(/(?:youtube\.com\/(?:watch\?v=|embed\/|shorts\/|live\/)|youtu\.be\/)([A-Za-z0-9_-]{11})/);
     if(m){ closeAdd(); playYouTube(m[1]); setTimeout(pushState, 800); return; }
+    // One of our own film links: play it as it is, the film is already stored.
+    if(u.indexOf(location.origin + "/s/") === 0 || u.indexOf(location.origin + "/v/") === 0){
+      closeAdd(); playUrl(u.replace("/s/", "/v/"), false); pushState(); return;
+    }
     // Every link now goes to the server: it fetches the film itself, keeps it, and both
     // sides play the stored copy. YouTube is the one exception (played as an embed).
     closeAdd(); fetchFilm(u); return;
@@ -973,6 +1023,61 @@
   $("#btnSend").addEventListener("click", sendChat);
   $("#replyCancel").addEventListener("click", function(){ S.replyTo = null; showReplyBar(); });
   chatInput.addEventListener("keydown", function(e){ if(e.key==="Enter") sendChat(); });
+  // A film the site stores has a public link of its own (/s/<token>). The room only asks the
+  // server for it: the same film always gets the same link, and it keeps working after a
+  // restart because the film itself lives in the store.
+  function filmId(){
+    var u = (S.src && S.src.url) || "";
+    var m = /^\/api\/file\/([a-z0-9]+)$/.exec(u);
+    return m ? m[1] : null;
+  }
+  function refreshFilmLink(){
+    var b = document.getElementById("btnFilmLink");
+    if(!b) return;
+    if(S.role === "host" && filmId()) b.classList.remove("hidden");
+    else b.classList.add("hidden");
+  }
+  function closeLinkSheet(){
+    var sh = document.getElementById("linkSheet"), bk = document.getElementById("linkBackdrop");
+    if(sh) sh.classList.add("hidden");
+    if(bk) bk.classList.add("hidden");
+  }
+  function showFilmLink(){
+    var fid = filmId();
+    if(!fid){ toast("مفيش فيلم محفوظ في الغرفة"); return; }
+    api("/api/share/"+fid).then(function(r){
+      var d = (r && r.body) || {};
+      if(r.status !== 200 || !d.url){ toast("مش قادر أطلع لينك الفيلم دلوقتي. جرّب تاني."); return; }
+      S.filmLink = d.url;
+      var inp = document.getElementById("filmLinkInput");
+      if(inp) inp.value = d.url;
+      var sh = document.getElementById("linkSheet"), bk = document.getElementById("linkBackdrop");
+      if(sh) sh.classList.remove("hidden");
+      if(bk) bk.classList.remove("hidden");
+      if(inp) setTimeout(function(){ try{ inp.focus(); inp.select(); }catch(e){} }, 150);
+    }).catch(function(){ toast("مش قادر أطلع لينك الفيلم دلوقتي. جرّب تاني."); });
+  }
+  function copyFilmLink(){
+    var v = S.filmLink || "";
+    if(!v) return;
+    var inp = document.getElementById("filmLinkInput");
+    function ok(){ toast("اللينك اتنسخ"); }
+    function fallback(){
+      try{ if(inp){ inp.focus(); inp.select(); inp.setSelectionRange(0, 9999); } }catch(e){}
+      var done = false;
+      try{ done = document.execCommand("copy"); }catch(e){ done = false; }
+      if(done) ok(); else toast("اللينك متحدد — دوس مطوّل وانسخ");
+    }
+    if(navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(v).then(ok, fallback);
+    else fallback();
+  }
+  $("#btnFilmLink").addEventListener("click", showFilmLink);
+  $("#btnCopyFilmLink").addEventListener("click", copyFilmLink);
+  $("#btnSendFilmLink").addEventListener("click", function(){
+    if(!S.filmLink) return;
+    window.location.href = "https://wa.me/?text=" + encodeURIComponent(S.filmLink);
+  });
+  $("#btnCloseLink").addEventListener("click", closeLinkSheet);
   $("#btnCopyLink").addEventListener("click", function(){
     var link = location.origin + location.pathname + "#r=" + S.code + "&i=" + S.invite;
     if(navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(link).then(function(){toast("اتنسخ");}, function(){toast(link);});
@@ -1141,6 +1246,7 @@
     if(e.target && (e.target.id === "btnCloseAdd" || e.target.id === "addBackdrop")) closeAdd();
     if(e.target && (e.target.id === "liveChip" || (e.target.parentNode && e.target.parentNode.id === "liveChip"))) openPeople();
     if(e.target && (e.target.id === "btnClosePeople" || e.target.id === "peopleBackdrop")) closePeople();
+    if(e.target && e.target.id === "linkBackdrop") closeLinkSheet();
   });
   document.addEventListener("visibilitychange", function(){ if(!document.hidden) pingPresence(); });
   window.addEventListener("pagehide", function(){
