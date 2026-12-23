@@ -53,7 +53,7 @@ const SNAP = path.join(DATA_DIR, "rooms.json");
 const rooms = new Map(); // code -> { data, instance }
 const uploads = new Map(); // id -> { code, path, size, got, ready, at }
 const UP_DIR = path.join(DATA_DIR, "uploads");
-const CH = 8 * 1024 * 1024;              // upload piece size (announced to the page). Measured: one 50 MB request runs at 14 MB/s, fifty 1 MB requests at 2.9 MB/s - the cost is per request, so pieces are 8 MB
+const CH = 16 * 1024 * 1024;             // upload piece size (announced to the page). Bigger pieces mean fewer round trips; safe now that a piece is streamed to disk instead of held in memory
 const MAX_FILE = 700 * 1024 * 1024;      // one film
 const MAX_TOTAL = 1200 * 1024 * 1024;    // all films on local disk together
 const FETCH_JOBS = new Map(); // id -> { code, state, got, total, error }
@@ -352,6 +352,20 @@ function verifyLocalPassword(pw, stored) {
   return hex === parts[1];
 }
 
+// The durable copy: the film is pushed to the private store so it survives a restart.
+// Runs after the page has already been told the film is ready.
+async function makeDurable(rec, code, fid) {
+  if (rec.asset || rec.uploading) return;
+  rec.uploading = true;
+  try {
+    const already = await ghFind(fid, null).catch(() => null);
+    const up = already && already.id ? already : await ghUpload(rec.path, code + "__" + fid + ".mp4");
+    if (up && up.id) { rec.asset = up.id; rec.name = up.name; console.log("durable copy ok", fid, up.size); }
+    else console.error("durable copy failed", fid);
+  } catch (e) { console.error("durable copy failed", fid, e && e.message); }
+  rec.uploading = false;
+}
+
 async function putRoomFilm(code, fid) {
   try {
     const u = new URL("http://local/api/rooms/" + code + "/state");
@@ -390,11 +404,43 @@ const server = http.createServer(async (req, res) => {
     const earlyPath = (req.url || "").split("?")[0];
     const proto = req.headers["x-forwarded-proto"] || "http";
     const url = `${proto}://${host}${req.url}`;
+    const headers = {};
+    for (const [k, v] of Object.entries(req.headers)) if (v !== undefined) headers[k] = v;
+    // A film piece goes straight to its offset on disk. This runs before the generic body
+    // read below, so a 16 MB piece is never held in memory in full (and never twice): that
+    // buffering was the reason a phone's upload crawled on a small instance.
+    const earlyPart = earlyPath.match(/^\/api\/rooms\/([A-Z0-9]{4,8})\/upload\/([a-z0-9]+)\/part$/);
+    if (earlyPart && req.method === "POST") {
+      const rec = uploads.get(earlyPart[2]);
+      if (!rec || rec.code !== earlyPart[1]) return jsonOut(res, 404, { error: "no_upload" });
+      const idx = Number(new URL(req.url, "http://local").searchParams.get("i") || 0);
+      const at = Date.now();
+      const ws = fs.createWriteStream(rec.path, { flags: "r+", start: idx * CH });
+      const hardStop = setTimeout(() => { try { req.destroy(); } catch (e) {} }, 180000);
+      try { await pipeline(req, ws); }
+      catch (e) {
+        clearTimeout(hardStop);
+        try { ws.destroy(); } catch (e2) {}
+        console.error("piece failed", earlyPart[2], "i=" + idx, e && e.message);
+        return jsonOut(res, 500, { error: "piece_failed" });
+      }
+      clearTimeout(hardStop);
+      // Pieces arrive in parallel and out of order: count what is actually here, so a
+      // late first piece can never make the film look complete.
+      rec.parts = rec.parts || new Map();
+      rec.parts.set(idx, ws.bytesWritten);
+      let sum = 0;
+      for (const v of rec.parts.values()) sum += v;
+      rec.got = sum;
+      rec.at = Date.now();
+      console.log("piece", earlyPart[2], "i=" + idx, "bytes=" + ws.bytesWritten, "ms=" + (Date.now() - at));
+      return jsonOut(res, 200, { ok: true, got: rec.got, pieces: rec.parts.size });
+    }
+
     const chunks = [];
     for await (const c of req) chunks.push(c);
     const body = chunks.length ? Buffer.concat(chunks) : undefined;
-    const headers = {};
-    for (const [k, v] of Object.entries(req.headers)) if (v !== undefined) headers[k] = v;
+
     // Owner login: a hash kept in the private media repo, when present, is the password.
     if (earlyPath === "/api/login" && req.method === "POST") {
       const stored = await ghPasswordHash();
@@ -537,44 +583,20 @@ const server = http.createServer(async (req, res) => {
       uploads.set(id, { code: upInit[1], path: file, size, got: 0, at: Date.now() });
       return jsonOut(res, 200, { id, chunk: CH });
     }
-    const upPart = pathname.match(/^\/api\/rooms\/([A-Z0-9]{4,8})\/upload\/([a-z0-9]+)\/part$/);
-    if (upPart && req.method === "POST") {
-      const rec = uploads.get(upPart[2]);
-      if (!rec || rec.code !== upPart[1]) return jsonOut(res, 404, { error: "no_upload" });
-      const idx = Number(new URL(url).searchParams.get("i") || 0);
-      const buf = body || Buffer.alloc(0);
-      console.log("piece", upPart[2], "i=" + idx, "bytes=" + buf.length, "at=" + Date.now());
-      const fd = fs.openSync(rec.path, "r+");
-      try { fs.writeSync(fd, buf, 0, buf.length, idx * CH); } finally { fs.closeSync(fd); }
-      // Pieces may arrive out of order and in parallel: count what is actually here,
-      // so a late first piece can never make the film look complete.
-      rec.parts = rec.parts || new Map();
-      rec.parts.set(idx, buf.length);
-      let sum = 0;
-      for (const v of rec.parts.values()) sum += v;
-      rec.got = sum;
-      rec.at = Date.now();
-      return jsonOut(res, 200, { ok: true, got: rec.got, pieces: rec.parts.size });
-    }
     const upDone = pathname.match(/^\/api\/rooms\/([A-Z0-9]{4,8})\/upload\/([a-z0-9]+)\/done$/);
     if (upDone && req.method === "POST") {
       const rec = uploads.get(upDone[2]);
       if (!rec || rec.code !== upDone[1]) return jsonOut(res, 404, { error: "no_upload" });
       if (rec.got < rec.size) return jsonOut(res, 409, { error: "incomplete", got: rec.got, size: rec.size });
       rec.ready = true;
-      const fname = upDone[1] + "__" + upDone[2] + ".mp4";
-      let durable = !!rec.asset;
-      if (!durable && !rec.uploading) {
-        rec.uploading = true;
-        try {
-          const already = await ghFind(upDone[2], null).catch(() => null);
-          const up = already && already.id ? already : await ghUpload(rec.path, fname);
-          if (up && up.id) { durable = true; rec.asset = up.id; rec.name = up.name; }
-        } catch (e) { console.error("durable copy failed", e.message); }
-        rec.uploading = false;
-      }
       await putRoomFilm(upDone[1], upDone[2]);
-      return jsonOut(res, 200, { url: "/api/file/" + upDone[2], size: rec.size, durable });
+      // Answer the moment the film is on disk: it is playable from here, and pushing a few
+      // hundred megabytes to the store takes another half a minute or more. Waiting for that
+      // was the pause between "100%" and the player starting.
+      const durable = !!rec.asset;
+      jsonOut(res, 200, { url: "/api/file/" + upDone[2], size: rec.size, durable: durable });
+      makeDurable(rec, upDone[1], upDone[2]).catch(() => {});
+      return;
     }
     // A stored film, for the two people in the room. Being in the room is the permission here.
     const fileGet = pathname.match(/^\/api\/file\/([a-z0-9]+)$/);

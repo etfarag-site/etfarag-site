@@ -909,16 +909,15 @@
     uploadFile(f);
   });
 
-  // The film goes up to our own server in 6 MB pieces, so a phone connection that drops
-  // mid-way can carry on instead of starting the whole upload again.
+  // The film goes up to our own server in pieces (the size comes from the server), so a
+  // phone connection that drops mid-way can carry on instead of starting again.
   function uploadFile(f){
     var CH = 1024*1024, id = null, total = f.size || 1, lock = null;
     var parts = Math.max(1, Math.ceil(total / CH));
-    // A phone browser only allows about six connections to one host, and the room polls on
-    // the same host, so 8 pieces in flight can end up queued behind the poll with none of
-    // them finishing. Phones get 4, a desktop gets 8.
+    // A phone browser allows about six connections to one host and the room poll stands down
+    // while a film is going up, so a phone gets all six: more streams is what uses the uplink.
     var isPhone = /iPhone|iPad|iPod|Android/i.test(navigator.userAgent) || Math.min(screen.width || 999, screen.height || 999) < 500;
-    var MAXC = isPhone ? 4 : 8;
+    var MAXC = isPhone ? 6 : 8;
     var doneSet = {}, inflight = 0, next = 0, tries = {}, fails = 0, concurrency = MAXC, finished = false;
     S.uploading = true;
     setStatus("بنرفع الفيلم… 0%");
