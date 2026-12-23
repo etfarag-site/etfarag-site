@@ -850,7 +850,12 @@
   function uploadFile(f){
     var CH = 1024*1024, id = null, total = f.size || 1, lock = null;
     var parts = Math.max(1, Math.ceil(total / CH));
-    var doneSet = {}, inflight = 0, next = 0, tries = {}, fails = 0, concurrency = 8, finished = false;
+    // A phone browser only allows about six connections to one host, and the room polls on
+    // the same host, so 8 pieces in flight can end up queued behind the poll with none of
+    // them finishing. Phones get 4, a desktop gets 8.
+    var isPhone = /iPhone|iPad|iPod|Android/i.test(navigator.userAgent) || Math.min(screen.width || 999, screen.height || 999) < 500;
+    var MAXC = isPhone ? 4 : 8;
+    var doneSet = {}, inflight = 0, next = 0, tries = {}, fails = 0, concurrency = MAXC, finished = false;
     setStatus("بنرفع الفيلم… 0%");
     // A long upload must not be suspended when the phone screen dims.
     function keepAwake(){
@@ -864,7 +869,12 @@
     function pct(){ return Math.round(Object.keys(doneSet).length * 100 / parts); }
     function start(){
       keepAwake();
+      // A start request that hangs must not leave the page at 0% forever.
+      var started = false;
+      var watchdog = setTimeout(function(){ if(!started){ started = true; setTimeout(start, 3000); } }, 20000);
       api("/api/rooms/"+S.code+"/upload/init", {method:"POST", body: JSON.stringify({name:f.name, size:f.size})}).then(function(r){
+        if(started) return;
+        started = true; clearTimeout(watchdog);
         if(r.status === 413){ letGo(); setStatus("الفيلم أكبر من المساحة المتاحة (٧٠٠ ميجا). استخدم لينك بدل الملف."); return; }
         if(r.status === 403){ letGo(); setStatus("الجلسة خلصت. اعمل تحديث للصفحة وادخل تاني."); return; }
         if(r.status !== 200 || !r.body || !r.body.id){ setTimeout(start, 3000); return; }
@@ -872,7 +882,7 @@
         if(r.body.chunk) CH = r.body.chunk;
         parts = Math.max(1, Math.ceil(total / CH));
         pump();
-      }).catch(function(){ setTimeout(start, 3000); });
+      }).catch(function(){ if(!started){ started = true; clearTimeout(watchdog); } setTimeout(start, 3000); });
     }
     // Several pieces in flight at once: one slow stream under-uses a phone's uplink.
     function pump(){
@@ -907,7 +917,7 @@
       finished = true;
       setStatus("السيرفر اتعمله ريستارت… بنرفع الفيلم من الأول");
       setTimeout(function(){
-        finished = false; doneSet = {}; next = 0; inflight = 0; tries = {}; fails = 0; concurrency = 8;
+        finished = false; doneSet = {}; next = 0; inflight = 0; tries = {}; fails = 0; concurrency = MAXC;
         start();
       }, 1500);
     }
