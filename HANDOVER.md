@@ -83,6 +83,19 @@ Every film the site stores has a stable public link of its own. No login, no roo
 - The host-upload path: `hostUpload()` in `index.html` posts the film to filebin, then the existing `/fetch` route copies it into our store. **filebin refuses this server**: its file URL answers `200 text/html` (its bin page) to Render while the same URL serves the bytes to other networks. `GET /api/probe?u=<url>` exists so the page can test that leg with a one-kilobyte sentinel first; if the probe fails the in-page upload runs immediately and nothing is wasted. Turn the host path into a real win only through a relay (the Cloudflare Worker at `etfarag.amiremad121200.workers.dev` is the obvious one: Egypt blocks Cloudflare for browsers, not for server-to-server calls).
 - Measured: filebin upload from a phone-sized browser ≈4.2 MB/s; one connection to our own endpoint 2.03 MB/s; our server egress 12.4 MB/s.
 
+## Deleting a film (added 2026-12-24 02:40 Cairo, commit d0673a3)
+
+- `POST /api/films/<id>/delete` (owner only) deletes the asset from the private store, the copy on disk and the `films.json` entry. The film's share link then answers 404. Nothing else is touched.
+- In «المحفوظات» every row has «احذف», which arms on the first tap and deletes on the second.
+- Verified by deleting a test clip: list 17 → 16, store 17 → 16, the deleted film's link 404, and his 344 MB film untouched (206, full length).
+
+## filebin: refused by both our egress paths (measured 2026-12-24 02:35)
+
+- Render gets `200 text/html` (filebin's bin page) for a filebin file URL, while the same URL serves the bytes to other networks.
+- The Cloudflare relay does not help: `GET <CF_RELAY>?u=<filebin url>&s=<sig>` answers `200 text/html` too. So filebin refuses Cloudflare as well as Render, and the copy leg of the fast upload path cannot work.
+- The page is therefore gated: it puts a 1 KB sentinel on the host, asks `GET /api/probe?u=<url>` (which itself tries direct then relay and reports `{ok, status, type, via, relay}`), and only sends the film if that read works. Today it never does, so the in-page upload runs and nothing is wasted.
+- Do not re-enable the host path without a host that serves a plain file to a server. gofile's API now needs Premium for contents; pixeldrain needs an account; the rest are Cloudflare.
+
 ## Still open
 
 - **The link route is now ours and reliable for films the site stores** (see the public film link section). What is still not reliable is fetching *someone else's* link: his wortrans links arrive dead or damaged (tokens 255/257 chars), one-download links die when anything opens them, and most free hosts are behind Cloudflare (unreachable in Egypt) or need an account. A Drive link is refused by Google's per-file quota page.
