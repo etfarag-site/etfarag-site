@@ -412,7 +412,9 @@ export default {
       const rSecret = String(env.RELAY_SECRET || "").trim();
       const isGoogle = /^https?:\\/\\/(drive|drive\\.usercontent|docs)\\.google\\.com\\//i.test(target);
 
-      if (relayBase && rSecret && isGoogle) {
+      // With a confirm token Google serves the file directly, so only fall back to the
+      // relay when we could not get one.
+      if (relayBase && rSecret && isGoogle && upTarget === target) {
         // Google refuses big ranges on a busy file and answers some requests with its
         // "quota exceeded" page. So fetch the range ourselves in 256 KB pieces through the
         // signed relay, retrying each piece, and hand the player one contiguous answer.
