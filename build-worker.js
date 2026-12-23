@@ -301,7 +301,21 @@ export default {
       return json(200, { ok: true }, { "set-cookie": "sid=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0" });
     }
     if (method === "GET" && p === "/api/relaycheck") {
-      return json(200, { relay: !!String(env.CF_RELAY || "").trim(), secret: !!String(env.RELAY_SECRET || "").trim(), base: String(env.CF_RELAY || "").slice(0, 60) });
+      const base = String(env.CF_RELAY || "").trim();
+      const sec = String(env.RELAY_SECRET || "").trim();
+      const probe = "https://drive.usercontent.google.com/download?id=18svGklj6vwupjk-u6llkpDXMisdEIcwr&export=download&confirm=t";
+      const out = { relay: !!base, secret: !!sec, base: base.slice(0, 60) };
+      if (base && sec) {
+        try {
+          const u = base + "?u=" + encodeURIComponent(probe) + "&s=" + encodeURIComponent(await hmac("relay:" + probe, sec));
+          const r = await fetch(u, { headers: { range: "bytes=0-1023" } });
+          const txt = await r.text();
+          out.relayStatus = r.status;
+          out.relayType = r.headers.get("content-type");
+          out.relayBody = txt.slice(0, 80);
+        } catch (e) { out.relayError = String(e && e.message || e).slice(0, 120); }
+      }
+      return json(200, out);
     }
     if (method === "GET" && p === "/api/build") {
       return json(200, { build: BUILD });
