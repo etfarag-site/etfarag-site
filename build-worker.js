@@ -387,7 +387,7 @@ export default {
         // "quota exceeded" HTML page. A retry usually leaves through a different address,
         // so try a few times before giving up on a non-video answer.
         if (relayBase && rSecret && isGoogle) {
-          for (let attempt = 0; attempt < 4; attempt++) {
+          for (let attempt = 0; attempt < 9; attempt++) {
             const ct = String(up.headers.get("content-type") || "").toLowerCase();
             if (ct.indexOf("text/html") < 0) break;
             await new Promise(function(r){ setTimeout(r, 120); });
@@ -398,6 +398,11 @@ export default {
         }
       } catch (e) { return new Response("upstream error", { status: 502 }); }
       if (!up.ok && up.status !== 206) return new Response("upstream " + up.status, { status: 502 });
+      // Never hand the player an HTML page: Google's quota page would look like a broken
+      // video. A 503 makes the media element retry the range instead.
+      if (String(up.headers.get("content-type") || "").toLowerCase().indexOf("text/html") === 0) {
+        return new Response("upstream busy", { status: 503, headers: { "retry-after": "1", "cache-control": "no-store" } });
+      }
       const h = new Headers();
       h.set("content-type", up.headers.get("content-type") || "application/octet-stream");
       for (const k of ["content-length", "content-range", "accept-ranges", "last-modified", "etag"]) {
