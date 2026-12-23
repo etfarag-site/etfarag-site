@@ -9,6 +9,7 @@ import http from "node:http";
 import https from "node:https";
 import fs from "node:fs";
 import path from "node:path";
+import crypto from "node:crypto";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 
@@ -216,6 +217,29 @@ class Stub {
 
 const { default: worker, Room } = await import(path.join(HERE, "worker.mjs"));
 
+// The page is what used to write the room state after a fetch or an upload finished, so a phone
+// that slept or a tab that closed right at the end left a finished film with no state at all.
+// The server now writes it itself, with a short-lived owner session it mints here.
+function mintOwnerCookie() {
+  try {
+    const body = Buffer.from(JSON.stringify({ role: "owner", exp: Date.now() + 10 * 60 * 1000 })).toString("base64url");
+    const mac = crypto.createHmac("sha256", env.SESSION_SECRET || "").update(body).digest("base64url");
+    return "sid=" + body + "." + mac;
+  } catch (e) { return ""; }
+}
+async function putRoomFilm(code, fid) {
+  try {
+    const u = new URL("http://local/api/rooms/" + code + "/state");
+    const st = { src: { url: "/api/file/" + fid, kind: "video" }, t: 0, playing: false };
+    const r = await worker.fetch(new Request(u.toString(), {
+      method: "POST",
+      headers: { "content-type": "application/json", cookie: mintOwnerCookie() },
+      body: JSON.stringify(st)
+    }), env);
+    return r.status === 200;
+  } catch (e) { return false; }
+}
+
 const holderFor = (code) => {
   if (!rooms.has(code)) rooms.set(code, { data: null });
   const h = rooms.get(code);
@@ -316,6 +340,7 @@ const server = http.createServer(async (req, res) => {
         try { up = await ghUpload(file, startFetch[1] + "__" + id + ".mp4"); } catch (e) {}
         uploads.set(id, { code: startFetch[1], path: file, size: got, got, ready: true, at: Date.now(), asset: up && up.id });
         job.size = got; job.state = "ready";
+        await putRoomFilm(startFetch[1], id);
       })().catch((e) => { console.error("fetch job failed", e && e.message); job.state = "error"; job.error = "failed"; });
       return jsonOut(res, 200, { id });
     }
@@ -385,6 +410,7 @@ const server = http.createServer(async (req, res) => {
         } catch (e) { console.error("durable copy failed", e.message); }
         rec.uploading = false;
       }
+      await putRoomFilm(upDone[1], upDone[2]);
       return jsonOut(res, 200, { url: "/api/file/" + upDone[2], size: rec.size, durable });
     }
     const fileGet = pathname.match(/^\/api\/file\/([a-z0-9]+)$/);
