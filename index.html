@@ -727,7 +727,9 @@
       if(d.ok){
         closeAdd();
         if(d.kind === "hls") playHls(d.url); else playUrl(d.url, d.proxy);
-        setTimeout(pushState, 900);
+        // publish the choice at once: the media proxy only serves the room's current link,
+        // so a late push makes the player's first request come back forbidden.
+        pushState();
         return;
       }
       var msg = {
