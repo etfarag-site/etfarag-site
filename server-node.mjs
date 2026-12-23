@@ -271,6 +271,14 @@ const server = http.createServer(async (req, res) => {
         if (/drive\.google\.com\//i.test(link)) {
           const d = await driveDirect(link);
           if (d) target = d;
+        } else {
+          // Share pages that have a plain file endpoint behind them.
+          const wt = link.match(/wortrans\.com\/d\/([A-Za-z0-9]+)/);
+          if (wt) target = "https://wortrans.com/download/" + wt[1];
+          const px = link.match(/pixeldrain\.com\/u\/([A-Za-z0-9]+)/);
+          if (px) target = "https://pixeldrain.com/api/file/" + px[1];
+          if (/dropbox\.com\//i.test(link) && !/[?&]dl=1/.test(link)) target = link + (link.indexOf("?") >= 0 ? "&dl=1" : "?dl=1");
+          if (/1drv\.ms|onedrive\.live\.com/i.test(link) && !/download=1/.test(link)) target = link + (link.indexOf("?") >= 0 ? "&download=1" : "?download=1");
         }
         let r;
         try {
