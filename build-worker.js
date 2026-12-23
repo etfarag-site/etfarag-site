@@ -104,6 +104,8 @@ function normalizeMediaUrl(raw) {
   if (m) return "https://drive.usercontent.google.com/download?id=" + m[1] + "&export=download&confirm=t";
   m = out.match(/drive\\.google\\.com\\/(?:open|uc)\\?(?:[^#]*&)?id=([A-Za-z0-9_-]{10,})/);
   if (m) return "https://drive.usercontent.google.com/download?id=" + m[1] + "&export=download&confirm=t";
+  m = out.match(/pixeldrain\\.com\\/u\\/([A-Za-z0-9]+)/);
+  if (m) return "https://pixeldrain.com/api/file/" + m[1];
   if (/dropbox\\.com/i.test(out)) {
     if (/[?&]dl=0/.test(out)) out = out.replace(/([?&])dl=0/, "$1dl=1");
     else if (!/[?&](dl|raw)=1/.test(out)) out += (out.indexOf("?") >= 0 ? "&" : "?") + "dl=1";
