@@ -115,10 +115,35 @@ function normalizeMediaUrl(raw) {
   }
   return out;
 }
+// A public Drive file needs the real confirm token from Google's "too large to scan" page.
+// With that token the file streams straight to whoever asks, so each viewer pulls the film
+// from Google directly with their own IP and nothing goes through this server.
+async function driveDirect(link) {
+  const dm = String(link).match(/drive\\.google\\.com\\/(?:file\\/d\\/|open\\?id=|uc\\?(?:[^#]*?&)?id=)([A-Za-z0-9_-]{20,})/);
+  if (!dm) return null;
+  const id = dm[1];
+  let token = "";
+  try {
+    const w = await fetch("https://drive.usercontent.google.com/download?id=" + id + "&export=download", {
+      headers: { "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36" }
+    });
+    const html = await w.text();
+    const m = html.match(/name="uuid"\\s+value="([^"]+)"/);
+    if (m && m[1]) token = m[1];
+  } catch (e) {}
+  const base = "https://drive.usercontent.google.com/download?id=" + id + "&export=download";
+  return token ? (base + "&confirm=" + encodeURIComponent(token) + "&uuid=" + encodeURIComponent(token)) : (base + "&confirm=t");
+}
+
 async function resolveMedia(raw) {
   const input = String(raw || "").trim();
   if (!/^https?:\\/\\//i.test(input)) return { ok: false, reason: "bad_url" };
   if (/youtu\\.be|youtube\\.com/i.test(input)) return { ok: false, reason: "youtube" };
+  if (/drive\\.google\\.com\\//i.test(input)) {
+    const direct = await driveDirect(input);
+    if (!direct) return { ok: false, reason: "bad_url" };
+    return { ok: true, kind: "video", url: direct, direct: true, drive: true };
+  }
   const target = normalizeMediaUrl(input);
   let res;
   try {
@@ -368,6 +393,11 @@ export default {
       let cur = null;
       try { const sj = await stM.json(); cur = sj && sj.state && sj.state.src && sj.state.src.url; } catch (e) {}
       if (!cur || cur !== target) return new Response("forbidden", { status: 403 });
+      // Drive links need Google's confirm token before any server can read them.
+      let upTarget = target;
+      if (/drive\\.google\\.com\\//i.test(target)) {
+        try { const dd = await driveDirect(target); if (dd) upTarget = dd; } catch (e) {}
+      }
       const rng = String(req.headers.get("range") || "").trim();
       // Google Drive (and some other hosts) throttle an open-ended download to a trickle,
       // while a bounded range comes back at full speed. So never ask upstream for the whole
@@ -391,8 +421,8 @@ export default {
         let start = rm2 ? Number(rm2[1]) : 0;
         let end = start + WIN - 1;
         if (rm2 && rm2[2]) end = Math.min(end, Number(rm2[2]));
-        const sig = encodeURIComponent(await hmac("relay:" + target, rSecret));
-        const ru = relayBase + "?u=" + encodeURIComponent(target) + "&s=" + sig;
+        const sig = encodeURIComponent(await hmac("relay:" + upTarget, rSecret));
+        const ru = relayBase + "?u=" + encodeURIComponent(upTarget) + "&s=" + sig;
         const parts = [];
         let total = null, pos = start, lastCt = "video/mp4";
         while (pos <= end) {
@@ -438,6 +468,10 @@ export default {
         return new Response(merged, { status: 206, headers: hh });
       }
 
+      let up;
+      try {
+        up = await fetch(upTarget, { redirect: "follow", headers: { range: upRange, "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36" } });
+      } catch (e) { return new Response("upstream error", { status: 502 }); }
       const h = new Headers();
       h.set("content-type", up.headers.get("content-type") || "application/octet-stream");
       for (const k of ["content-length", "content-range", "accept-ranges", "last-modified", "etag"]) {
@@ -447,13 +481,6 @@ export default {
       if (!h.get("accept-ranges")) h.set("accept-ranges", "bytes");
       h.set("cache-control", "no-store");
       h.set("x-content-type-options", "nosniff");
-      if (url.searchParams.get("dbg") === "1") {
-        h.set("x-wp-isgoogle", isGoogle ? "1" : "0");
-        h.set("x-wp-relaybase", relayBase ? "1" : "0");
-        h.set("x-wp-secret", rSecret ? "1" : "0");
-        h.set("x-wp-fetchurl", fetchUrl.slice(0, 90));
-        h.set("x-wp-range", upRange || "(none)");
-      }
       return new Response(up.body, { status: up.status, headers: h });
     }
 
@@ -493,7 +520,7 @@ export default {
       return json(200, { iceServers: servers, turn: turn });
     }
     if (method === "POST" && p === "/api/resolve") {
-      if (!ownerOK(s)) return json(403, { error: "owner_only" });
+      if (!s) return json(403, { error: "owner_only" });
       let b = {};
       try { b = await req.json(); } catch (e) {}
       return json(200, await resolveMedia(b.url));

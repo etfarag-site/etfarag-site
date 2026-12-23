@@ -544,6 +544,11 @@
   }
   function mediaFail(extra){
     if(S.watchdog){ clearTimeout(S.watchdog); S.watchdog = null; }
+    if(S.src && S.src.drive && !S.driveProxy){
+      S.driveProxy = true;
+      loadVideo("/api/media?c=" + encodeURIComponent(S.code || "") + "&u=" + encodeURIComponent(S.src.url));
+      return;
+    }
     srcGone();
     setStatus(extra || "الملف نزل بس المتصفح مش قادر يشغّله. الفورمات مش مدعوم أو الملف مش فيديو حقيقي.");
   }
@@ -553,13 +558,31 @@
       if(!(video.readyState >= 2)) mediaFail();
     }, 12000);
   }
-  function playUrl(u, viaProxy){
-    S.src = {kind:"video", url:u, proxy: !!viaProxy};
-    var playable = viaProxy ? ("/api/media?c=" + encodeURIComponent(S.code || "") + "&u=" + encodeURIComponent(u)) : u;
+  function loadVideo(playable){
     ytHost.classList.add("hidden"); video.classList.remove("hidden"); ph.classList.add("hidden");
     setStatus("بنجهّز الفيديو…");
     armWatchdog();
     video.src = playable; video.load(); video.play().catch(function(){});
+  }
+  function playUrl(u, viaProxy){
+    S.src = {kind:"video", url:u, proxy: !!viaProxy};
+    loadVideo(viaProxy ? ("/api/media?c=" + encodeURIComponent(S.code || "") + "&u=" + encodeURIComponent(u)) : u);
+  }
+  // A Drive link: the room keeps the link itself, and every viewer asks the server for the
+  // direct Google URL (with Google's confirm token) and then pulls the film from Google with
+  // its own IP. Nothing streams through our server.
+  function playDrive(link){
+    S.src = {kind:"video", url:link, drive:true};
+    S.driveProxy = false;
+    setStatus("بنجهّز الفيديو…");
+    api("/api/resolve", {method:"POST", body: JSON.stringify({url:link})}).then(function(r){
+      var d = r.body || {};
+      if(r.status === 200 && d.ok && d.url) loadVideo(d.url);
+      else { S.driveProxy = true; loadVideo("/api/media?c=" + encodeURIComponent(S.code || "") + "&u=" + encodeURIComponent(link)); }
+    }).catch(function(){
+      S.driveProxy = true;
+      loadVideo("/api/media?c=" + encodeURIComponent(S.code || "") + "&u=" + encodeURIComponent(link));
+    });
   }
 
   function pushState(){
@@ -608,6 +631,7 @@
     if(needLoad){
       if(st.src.kind==="yt") playYouTube(st.src.id);
       else if(st.src.kind==="hls") playHls(st.src.url);
+      else if(st.src.kind==="video" && st.src.drive) playDrive(st.src.url);
       else if(st.src.kind==="video") playUrl(st.src.url, st.src.proxy);
     }
     var done = false;
@@ -736,7 +760,9 @@
       if(r.status !== 200){ setStatus("مش قادر أتحقق من اللينك."); return; }
       if(d.ok){
         closeAdd();
-        if(d.kind === "hls") playHls(d.url); else playUrl(d.url, d.proxy);
+        if(d.drive) playDrive(u);
+        else if(d.kind === "hls") playHls(d.url);
+        else playUrl(d.url, d.proxy);
         // publish the choice at once: the media proxy only serves the room's current link,
         // so a late push makes the player's first request come back forbidden.
         pushState();
