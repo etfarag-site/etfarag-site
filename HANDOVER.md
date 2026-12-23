@@ -54,9 +54,31 @@ Separate Worker at `/workspace/warm` (Cloudflare), cron `*/10 4-23 * * *`, fetch
 - Owner password rotated to `amir` at the user's request, via the `pw.txt` mechanism above.
 - Link-fetch failures now name the host and the status.
 
+## The public film link (added 2026-12-24 00:20 Cairo, commit b413548)
+
+Every film the site stores has a stable public link of its own. No login, no room.
+
+- `/s/<token>` — a one-screen Arabic player page (video + download button).
+- `/v/<token>` — the film itself, `video/mp4`, Range supported.
+- `GET /api/share/<fid>` — the room asks for the link. Owner, or the guest in that room; 403 otherwise. Answers `{token, path, url, size}`.
+- The token is `HMAC-SHA256("share:" + fid, SESSION_SECRET + "|etfarag-share")` truncated to 24 chars, written `<fid>.<mac>`. Nothing is stored, so the same film always has the same link and a restart cannot lose it.
+- `/api/file/<fid>` keeps its membership check and is unchanged in behaviour; both routes share one `serveFilm()`.
+- Link-preview crawlers (WhatsApp, Telegram, facebookexternalhit, bots) get 204 on `/v/` so they cannot pull a few hundred megabytes.
+- In the room, next to «دعوة»: a host-only «لينك الفيلم» button that opens a sheet with the link, «انسخ اللينك» and «ابعته واتساب».
+- Verified on his real 344 MB film: `/v/` answers 206 `bytes 0-1023/360940987` to a client with no cookies; a tampered token is 404.
+
+## Upload speed (changed 2026-12-24 00:20 Cairo, commit eea66e8)
+
+- A piece streams straight to its offset on disk (`fs.createWriteStream(path, {start: i*CH})` piped from the request) instead of being buffered whole and copied. The part route runs **before** the generic body read in the request handler — that ordering is load-bearing; moving it back makes every piece hang.
+- Piece size is 16 MB (`CH`), 6 pieces in flight on a phone, 8 on desktop.
+- `POST .../upload/<id>/done` answers as soon as the film is on disk and calls `makeDurable()` in the background. So a film is playable before its durable copy exists: if the container restarts inside that window (seconds to a minute), the film is lost and has to be uploaded again. Everything else about durability is unchanged.
+- Per-piece timing is logged: `piece <id> i=<n> bytes=<n> ms=<n>`.
+- Measured: 40 MB in three out-of-order 16 MB pieces assembles byte-identical locally; `done` in 9 ms; server egress 12.4 MB/s.
+
 ## Still open
 
-- **The link route is not reliable.** His wortrans links arrived dead or damaged (tokens 255/257 chars against the 256 every link we create has), one-download links die when anything opens them, and most free hosts are behind Cloudflare (unreachable in Egypt) or need an account. The durable answer is our own public token URL in front of the private store, which is not built.
+- **The link route is now ours and reliable for films the site stores** (see the public film link section). What is still not reliable is fetching *someone else's* link: his wortrans links arrive dead or damaged (tokens 255/257 chars), one-download links die when anything opens them, and most free hosts are behind Cloudflare (unreachable in Egypt) or need an account. A Drive link is refused by Google's per-file quota page.
+- **Third-party hosts, tested 2026-12-24**: imgpile, media.rapidfile.cc, tmpfiles, file.io are Cloudflare (dead in Egypt); imgbasket, uguu.se, bashupload do not resolve; pixeldrain uploads need an API key; catbox/litterbox answer «Invalid uploader» to non-browsers (200 MB / 72 h limits). **gofile.io and filebin.net pass the technical bar**: anonymous upload, `Access-Control-Allow-Origin: *`, not Cloudflare, direct file with Range (filebin bins expire in 6 days). Putting his film there makes it downloadable by anyone with the link and possibly undeletable, so that is his decision, not an agent's: do not upload his content to them without his say-so.
 - **wortrans cannot be called from our page**: their API answers with no `Access-Control-Allow-Origin`, so a browser-upload-to-wortrans flow is impossible without a host that sends CORS headers. Choosing a host, and uploading his film to it, is the user's call.
 - **Drive**: Google refuses his copy with a per-file quota page; `retry-drive.sh` tries once every half hour while the task agent lives and stops when it expires.
 - **Per-piece timing for his phone** is logged (`piece <id> i=<idx> bytes=<n> at=<ms>`) but no real phone upload has been measured since the logging went in. Read Render's logs after his next upload to get his real per-piece time.
