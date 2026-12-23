@@ -115,3 +115,9 @@ with a manual deploy. Deno Deploy is the fallback host (20 GiB/month egress).
 - Render UI lesson: the env editor and Secret Files modal ignore programmatic input. The **Environment Groups** form accepts the native value setter (`Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set`) plus `input`/`change` events, then "Create Environment Group" and "Link, rebuild, and deploy".
 - Verified: phone UI upload -> `durable:true` -> dashboard restart -> owner poll restored the film -> host played (seek to 60 s) -> guest joined and played at 390x844 (screenshot cloud-browser-20261223-132215.png).
 - Risk recorded: GitHub's AUP forbids using the service as a CDN; fine at two viewers a night, not for routine streaming. B2 (10 GB free, no card) is the fallback if this becomes routine.
+
+## Size ceiling research (2026-12-23 16:46, nothing changed live)
+- GitHub release-asset upload is **one POST with a full Content-Length**; no Content-Range append, no resume. Confirmed against the docs and by test.
+- Zero-disk streaming into that single POST works: 900 MiB generated stream -> 201 in 27.8 s (32 MB/s), RSS flat at 107 MB. A real 784 MB file uploaded in 25.6 s (29 MB/s). Both test assets deleted afterwards.
+- Therefore: with a straight-through pipe the cap becomes **2 GB per asset** (GitHub's hard limit) at the cost of no resume (a drop restarts the whole film) and higher AUP exposure. 10 GB films are impossible on GitHub.
+- Recommendation on record: keep the resumable disk path at 700 MB; use Backblaze B2 (10 GB free, presigned URLs) for anything larger. The live cap was NOT changed.
