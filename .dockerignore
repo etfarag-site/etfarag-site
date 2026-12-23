@@ -1,0 +1,7 @@
+node_modules
+.wrangler
+.data
+.git
+*.mp4
+*.webm
+index.v1.bak.html

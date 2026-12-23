@@ -1,0 +1,8 @@
+node_modules/
+.wrangler/
+.data/
+.dev.vars
+worker.js
+worker.mjs
+*.mp4
+*.webm

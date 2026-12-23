@@ -1,0 +1,11 @@
+{
+  "name": "watchparty-private",
+  "private": true,
+  "version": "0.1.0",
+  "dependencies": {
+    "@netlify/blobs": "^8.1.0"
+  },
+  "devDependencies": {
+    "wrangler": "^4.177.0"
+  }
+}

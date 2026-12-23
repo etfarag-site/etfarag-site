@@ -1,0 +1,14 @@
+services:
+  - type: web
+    name: etfarag
+    runtime: node
+    plan: free
+    buildCommand: cp index.html public/index.html && node build-worker.js && cp worker.js worker.mjs
+    startCommand: node server-node.mjs
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: SESSION_SECRET
+        sync: false
+      - key: OWNER_PASSWORD_HASH
+        sync: false

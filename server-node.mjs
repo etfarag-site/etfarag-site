@@ -1,0 +1,124 @@
+/* Runs the watch-party app as a plain Node server (for hosts outside Cloudflare).
+   The Cloudflare Worker code in worker.mjs is reused as-is; this file supplies the
+   pieces Cloudflare used to provide: the Durable Object namespace (in-memory rooms),
+   the secrets, and the HTTP listener.
+
+   Run: WP_BUILD=... node build-worker.js && cp worker.js worker.mjs && node server-node.mjs
+*/
+import http from "node:http";
+import fs from "node:fs";
+import path from "node:path";
+import { Readable } from "node:stream";
+import { pipeline } from "node:stream/promises";
+
+const HERE = path.dirname(new URL(import.meta.url).pathname);
+
+function loadVars() {
+  const out = {};
+  const file = path.join(HERE, ".dev.vars");
+  if (fs.existsSync(file)) {
+    for (const line of fs.readFileSync(file, "utf8").split("\n")) {
+      const i = line.indexOf("=");
+      if (i > 0) out[line.slice(0, i).trim()] = line.slice(i + 1).trim();
+    }
+  }
+  for (const k of ["OWNER_PASSWORD_HASH", "SESSION_SECRET", "DATA_DIR", "PORT", "TURN_KEY_ID", "TURN_KEY_SECRET", "TURN_URL", "TURN_USER", "TURN_PASS"]) {
+    if (process.env[k]) out[k] = process.env[k];
+  }
+  return out;
+}
+const VARS = loadVars();
+const DATA_DIR = VARS.DATA_DIR || path.join(HERE, ".data");
+const PORT = Number(VARS.PORT || 8080);
+
+/* ---------- room storage: in memory, snapshotted to disk ---------- */
+fs.mkdirSync(DATA_DIR, { recursive: true });
+const SNAP = path.join(DATA_DIR, "rooms.json");
+const rooms = new Map(); // code -> { data, instance }
+try {
+  const saved = JSON.parse(fs.readFileSync(SNAP, "utf8"));
+  for (const [code, data] of Object.entries(saved.rooms || {})) rooms.set(code, { data });
+  console.log("restored rooms:", [...rooms.keys()].join(",") || "(none)");
+} catch (e) { /* first boot */ }
+
+let dirty = false;
+function snapshot() {
+  if (!dirty) return;
+  dirty = false;
+  try {
+    const obj = { at: Date.now(), rooms: Object.fromEntries([...rooms].filter(([, h]) => h.data).map(([c, h]) => [c, h.data])) };
+    const tmp = SNAP + ".tmp";
+    fs.writeFileSync(tmp, JSON.stringify(obj));
+    fs.renameSync(tmp, SNAP);
+  } catch (e) { console.error("snapshot failed", e.message); }
+}
+setInterval(snapshot, 5000).unref();
+
+/* ---------- Durable Object shim ---------- */
+class MemStorage {
+  constructor(holder) { this.holder = holder; }
+  async get(k) { return k === "room" ? (this.holder.data || undefined) : undefined; }
+  async put(k, v) { if (k === "room") { this.holder.data = v; dirty = true; } }
+  async deleteAll() { this.holder.data = null; dirty = true; }
+}
+class Stub {
+  constructor(holder) { this.holder = holder; }
+  async fetch(request) { return this.holder.instance.fetch(request); }
+}
+
+const { default: worker, Room } = await import(path.join(HERE, "worker.mjs"));
+
+const holderFor = (code) => {
+  if (!rooms.has(code)) rooms.set(code, { data: null });
+  const h = rooms.get(code);
+  if (!h.instance) h.instance = new Room({ storage: new MemStorage(h) }, env);
+  return h;
+};
+const env = {
+  SESSION_SECRET: VARS.SESSION_SECRET || "",
+  OWNER_PASSWORD_HASH: VARS.OWNER_PASSWORD_HASH || "",
+  TURN_KEY_ID: VARS.TURN_KEY_ID, TURN_KEY_SECRET: VARS.TURN_KEY_SECRET,
+  TURN_URL: VARS.TURN_URL, TURN_USER: VARS.TURN_USER, TURN_PASS: VARS.TURN_PASS,
+  ROOMS_DO: {
+    idFromName: (name) => String(name),
+    get: (name) => new Stub(holderFor(String(name))),
+  },
+};
+
+/* ---------- HTTP <-> fetch bridge ---------- */
+const server = http.createServer(async (req, res) => {
+  try {
+    const host = req.headers.host || "localhost";
+    const proto = req.headers["x-forwarded-proto"] || "http";
+    const url = `${proto}://${host}${req.url}`;
+    const chunks = [];
+    for await (const c of req) chunks.push(c);
+    const body = chunks.length ? Buffer.concat(chunks) : undefined;
+    const headers = {};
+    for (const [k, v] of Object.entries(req.headers)) if (v !== undefined) headers[k] = v;
+    const init = { method: req.method, headers, redirect: "manual" };
+    if (req.method !== "GET" && req.method !== "HEAD" && body) init.body = body;
+    const r = new Request(url, init);
+    try { Object.defineProperty(r, "cf", { value: { country: String(req.headers["cf-ipcountry"] || "") }, enumerable: true }); } catch (e) {}
+
+    const resp = await worker.fetch(r, env);
+
+    const outHeaders = {};
+    for (const [k, v] of resp.headers) if (k.toLowerCase() !== "set-cookie") outHeaders[k] = v;
+    const cookies = resp.headers.getSetCookie ? resp.headers.getSetCookie() : (resp.headers.get("set-cookie") ? [resp.headers.get("set-cookie")] : []);
+    if (cookies.length) outHeaders["set-cookie"] = cookies;
+    res.writeHead(resp.status, outHeaders);
+    if (!resp.body) return res.end();
+    await pipeline(Readable.fromWeb(resp.body), res);
+  } catch (e) {
+    if (e && (e.code === "ERR_STREAM_PREMATURE_CLOSE" || e.name === "AbortError")) return;
+    console.error("request failed", e && e.stack || e);
+    if (!res.headersSent) { res.writeHead(500, { "content-type": "text/plain" }); res.end("server error"); }
+    else try { res.end(); } catch (e2) {}
+  }
+});
+server.keepAliveTimeout = 65000;
+server.requestTimeout = 0;
+server.listen(PORT, () => console.log("listening on", PORT));
+process.on("SIGTERM", () => { snapshot(); process.exit(0); });
+process.on("SIGINT", () => { snapshot(); process.exit(0); });

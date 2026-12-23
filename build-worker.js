@@ -1,0 +1,415 @@
+/* Builds worker.js: one file that serves the UI, the API, and a Durable Object per room.
+   Run: node build-worker.js  */
+const fs = require("fs");
+const path = require("path");
+
+const rawHtml = fs.readFileSync(path.join(__dirname, "public", "index.html"), "utf8");
+const BUILD = process.env.WP_BUILD || String(Date.now());
+const html = rawHtml.split("__BUILD__").join(BUILD);
+
+const worker = `/* Amir & Sara - Cloudflare Worker + Durable Object (strongly consistent room state) */
+const HTML = ${JSON.stringify(html)};
+const BUILD = "${BUILD}";
+let TURN_CACHE = { at: 0, servers: null };
+const ROOM_TTL_MS = 6 * 60 * 60 * 1000;
+const enc = new TextEncoder();
+
+function b64url(bytes) {
+  let s = "";
+  const b = new Uint8Array(bytes);
+  for (let i = 0; i < b.length; i++) s += String.fromCharCode(b[i]);
+  return btoa(s).replace(/\\+/g, "-").replace(/\\//g, "_").replace(/=+$/, "");
+}
+function fromB64url(str) {
+  const s = str.replace(/-/g, "+").replace(/_/g, "/");
+  const raw = atob(s);
+  const u = new Uint8Array(raw.length);
+  for (let i = 0; i < raw.length; i++) u[i] = raw.charCodeAt(i);
+  return u;
+}
+async function hmac(body, secret) {
+  const key = await crypto.subtle.importKey("raw", enc.encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  return b64url(await crypto.subtle.sign("HMAC", key, enc.encode(body)));
+}
+async function sign(payload, secret) {
+  const body = b64url(enc.encode(JSON.stringify(payload)));
+  return body + "." + await hmac(body, secret);
+}
+async function unsign(token, secret) {
+  if (!token || token.indexOf(".") < 0 || !secret) return null;
+  const [body, mac] = token.split(".");
+  const expect = await hmac(body, secret);
+  if (mac !== expect) return null;
+  try {
+    const p = JSON.parse(new TextDecoder().decode(fromB64url(body)));
+    if (p.exp && Date.now() > p.exp) return null;
+    return p;
+  } catch (e) { return null; }
+}
+function safeEq(a, b) {
+  if (a.length !== b.length) return false;
+  let out = 0;
+  for (let i = 0; i < a.length; i++) out |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return out === 0;
+}
+async function pbkdf2(pw, saltB64) {
+  const key = await crypto.subtle.importKey("raw", enc.encode(pw), "PBKDF2", false, ["deriveBits"]);
+  const bits = await crypto.subtle.deriveBits(
+    { name: "PBKDF2", salt: fromB64url(saltB64), iterations: 1000, hash: "SHA-256" }, key, 256);
+  const b = new Uint8Array(bits);
+  let s = "";
+  for (let i = 0; i < b.length; i++) s += b[i].toString(16).padStart(2, "0");
+  return s;
+}
+async function verifyPassword(pw, stored) {
+  if (!stored || stored.indexOf(":") < 0) return false;
+  const [salt, hash] = stored.split(":");
+  // tolerate phone keyboards: strip spaces and ignore case (the password is lowercase + digits)
+  const clean = String(pw || "").replace(/\\s+/g, "").toLowerCase();
+  return safeEq(await pbkdf2(clean, salt), hash);
+}
+function cookies(req) {
+  const out = {};
+  (req.headers.get("cookie") || "").split(";").forEach(function (c) {
+    const i = c.indexOf("="); if (i < 0) return;
+    out[c.slice(0, i).trim()] = decodeURIComponent(c.slice(i + 1).trim());
+  });
+  return out;
+}
+function code5() {
+  const A = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"; let s = "";
+  for (let i = 0; i < 5; i++) s += A[crypto.getRandomValues(new Uint8Array(1))[0] % A.length];
+  return s;
+}
+function json(code, obj, headers) {
+  return new Response(JSON.stringify(obj), {
+    status: code,
+    headers: Object.assign({ "content-type": "application/json; charset=utf-8", "cache-control": "no-store" }, headers || {})
+  });
+}
+const ownerOK = s => !!(s && s.role === "owner");
+const canSee = (s, room) => !s || !room ? false : (ownerOK(s) || (s.role === "guest" && s.code === room.code && s.invite === room.invite));
+
+
+/* ---------- link resolution: turn almost any link into something a browser can play ---------- */
+function normalizeMediaUrl(raw) {
+  let out = String(raw || "").trim();
+  let m = out.match(/drive\\.google\\.com\\/file\\/d\\/([A-Za-z0-9_-]{10,})/);
+  if (m) return "https://drive.usercontent.google.com/download?id=" + m[1] + "&export=download&confirm=t";
+  m = out.match(/drive\\.google\\.com\\/(?:open|uc)\\?(?:[^#]*&)?id=([A-Za-z0-9_-]{10,})/);
+  if (m) return "https://drive.usercontent.google.com/download?id=" + m[1] + "&export=download&confirm=t";
+  if (/dropbox\\.com/i.test(out)) {
+    if (/[?&]dl=0/.test(out)) out = out.replace(/([?&])dl=0/, "$1dl=1");
+    else if (!/[?&](dl|raw)=1/.test(out)) out += (out.indexOf("?") >= 0 ? "&" : "?") + "dl=1";
+  }
+  if (/1drv\\.ms|onedrive\\.live\\.com|sharepoint\\.com/i.test(out)) {
+    if (!/[?&]download=1/.test(out)) out += (out.indexOf("?") >= 0 ? "&" : "?") + "download=1";
+  }
+  return out;
+}
+async function resolveMedia(raw) {
+  const input = String(raw || "").trim();
+  if (!/^https?:\\/\\//i.test(input)) return { ok: false, reason: "bad_url" };
+  if (/youtu\\.be|youtube\\.com/i.test(input)) return { ok: false, reason: "youtube" };
+  const target = normalizeMediaUrl(input);
+  let res;
+  try {
+    res = await fetch(target, {
+      method: "GET", redirect: "follow",
+      headers: {
+        "range": "bytes=0-4095",
+        "accept": "*/*",
+        "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
+      }
+    });
+  } catch (e) { return { ok: false, reason: "unreachable" }; }
+  const ct = String(res.headers.get("content-type") || "").toLowerCase();
+  const finalUrl = res.url || target;
+  let head = new Uint8Array(0);
+  try {
+    const ab = await res.arrayBuffer();
+    head = new Uint8Array(ab).slice(0, 4096);
+  } catch (e) {}
+  const status = res.status;
+  let ascii = "";
+  for (let k = 0; k < Math.min(head.length, 80); k++) ascii += String.fromCharCode(head[k]);
+  const isHtml = /^\\s*<(!doctype|html|\\?xml|head|body)/i.test(ascii) || /<html/i.test(ascii);
+  const isHlsBody = ascii.indexOf("#EXTM3U") >= 0;
+  const isMp4 = ascii.slice(4, 8) === "ftyp";
+  const isMkv = head.length > 3 && head[0] === 0x1A && head[1] === 0x45 && head[2] === 0xDF && head[3] === 0xA3;
+  const isOgg = ascii.slice(0, 4) === "OggS";
+  const isMp3 = ascii.slice(0, 3) === "ID3" || (head.length > 1 && head[0] === 0xFF && (head[1] & 0xE0) === 0xE0);
+  const realMedia = isMp4 || isMkv || isOgg || isMp3;
+  const bytes = head.length;
+  if (status === 401 || status === 403) return { ok: false, reason: "blocked", ct: ct, status: status };
+  if (isHlsBody || ct.indexOf("mpegurl") >= 0) return { ok: true, kind: "hls", url: finalUrl };
+  if (isHtml) return { ok: false, reason: "page", ct: ct, status: status };
+  if (status >= 400) return { ok: false, reason: "unreachable", ct: ct, status: status };
+  const needsProxy = /drive\.usercontent\.google\.com|drive\.google\.com|docs\.google\.com/i.test(finalUrl);
+  if (realMedia) return { ok: true, kind: "file", url: finalUrl, ct: ct, bytes: bytes, proxy: needsProxy };
+  const isMediaCt = ct.indexOf("video/") === 0 || ct.indexOf("audio/") === 0 || ct.indexOf("octet-stream") >= 0 || ct.indexOf("mp2t") >= 0;
+  if (bytes < 512) return { ok: false, reason: "not_media", ct: ct, bytes: bytes, status: status };
+  const needsProxy2 = /drive\.usercontent\.google\.com|drive\.google\.com|docs\.google\.com/i.test(finalUrl);
+  if (isMediaCt) return { ok: true, kind: "file", url: finalUrl, ct: ct, bytes: bytes, proxy: needsProxy2 };
+  const bare = finalUrl.split("#")[0].split("?")[0].toLowerCase();
+  if (/\\.(mp4|m4v|webm|mov|mkv|ogv|mp3|m4a|aac|ogg)$/.test(bare)) return { ok: true, kind: "file", url: finalUrl, ct: ct, bytes: bytes };
+  return { ok: false, reason: "unsupported", ct: ct, bytes: bytes, status: status };
+}
+
+export class Room {
+  constructor(state, env) { this.state = state; this.env = env; }
+
+  async fetch(request) {
+    const url = new URL(request.url);
+    const step = url.pathname.replace(/^\\//, "");
+    const secret = this.env.SESSION_SECRET || "";
+    const s = await unsign(cookies(request).sid, secret);
+    let body = {};
+    if (request.method === "POST" && request.headers.get("content-type")) {
+      try { body = await request.json(); } catch (e) { body = {}; }
+    }
+    let room = await this.state.storage.get("room");
+
+    if (step === "init") {
+      if (!room) {
+        room = { code: body.code, invite: body.invite, createdAt: Date.now(), seq: 0, messages: [],
+                 state: { src: null, t: 0, playing: false, updatedAt: Date.now() } };
+        await this.state.storage.put("room", room);
+      }
+      return json(200, { ok: true });
+    }
+    if (!room) return json(404, { error: "no_room" });
+    if (Date.now() - room.createdAt > ROOM_TTL_MS) {
+      await this.state.storage.deleteAll();
+      return json(404, { error: "no_room" });
+    }
+
+    if (step === "join") {
+      if (String(body.invite || "") !== room.invite) return json(403, { error: "bad_invite" });
+      const token = await sign({ role: "guest", code: room.code, invite: room.invite, exp: Date.now() + ROOM_TTL_MS }, secret);
+      return json(200, { ok: true, code: room.code }, {
+        "set-cookie": "sid=" + encodeURIComponent(token) + "; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=21600"
+      });
+    }
+    if (!canSee(s, room)) return json(403, { error: "not_invited" });
+
+    if (step === "state") {
+      if (request.method === "GET") return json(200, { state: room.state, seq: room.seq });
+      if (!ownerOK(s)) return json(403, { error: "host_only" });
+      room.state = { src: body.src || null, t: Number(body.t) || 0, playing: !!body.playing, updatedAt: Date.now() };
+      room.seq++;
+      await this.state.storage.put("room", room);
+      return json(200, { ok: true, seq: room.seq });
+    }
+
+    if (step === "chat") {
+      if (request.method === "POST") {
+        const text = String(body.text || "").slice(0, 500);
+        if (!text) return json(400, { error: "empty" });
+        const msg = { id: ++room.seq, who: ownerOK(s) ? "host" : "guest", text: text, at: Date.now() };
+        const rid = Number(body.replyTo || 0);
+        if (rid) {
+          const orig = (room.messages || []).find(x => x.id === rid);
+          if (orig) msg.reply = { id: orig.id, who: orig.who, text: String(orig.text || "").slice(0, 120) };
+        }
+        room.messages.push(msg);
+        if (room.messages.length > 200) room.messages.shift();
+        await this.state.storage.put("room", room);
+        return json(200, { ok: true, seq: room.seq });
+      }
+      const since = Number(url.searchParams.get("since") || 0);
+      return json(200, { messages: room.messages.filter(x => x.id > since), seq: room.seq, state: room.state, now: Date.now() });
+    }
+
+    if (step === "ping") {
+      const now = Date.now();
+      const id = String(body.id || "").slice(0, 64);
+      if (!id) return json(400, { error: "bad_id" });
+      this.presence = this.presence || {};
+      if (body.leave) delete this.presence[id];
+      else this.presence[id] = { role: ownerOK(s) ? "host" : "guest", country: String(body.country || "").toUpperCase(), at: now };
+      const people = [];
+      for (const k of Object.keys(this.presence)) {
+        const v = this.presence[k];
+        if (!v || now - v.at > 40000) { delete this.presence[k]; continue; }
+        people.push({ role: v.role, country: v.country || "" });
+      }
+      people.sort(function(a, b){ return a.role === b.role ? 0 : (a.role === "host" ? -1 : 1); });
+      return json(200, { count: people.length, people: people });
+    }
+
+    if (step === "react") {
+      const emoji = String(body.emoji || "").slice(0, 8);
+      const msg = (room.messages || []).find(x => x.id === Number(body.id));
+      if (!msg || !emoji) return json(400, { error: "bad_request" });
+      const by = ownerOK(s) ? "host" : "guest";
+      msg.reacts = msg.reacts || {};
+      const arr = (msg.reacts[emoji] || []).slice();
+      const i = arr.indexOf(by);
+      if (i >= 0) arr.splice(i, 1); else arr.push(by);
+      if (arr.length) msg.reacts[emoji] = arr; else delete msg.reacts[emoji];
+      await this.state.storage.put("room", room);
+      return json(200, { ok: true });
+    }
+
+    if (step === "del") {
+      const id = Number(body.id || 0);
+      const idx = (room.messages || []).findIndex(x => x.id === id);
+      if (idx < 0) return json(404, { error: "not_found" });
+      if (room.messages[idx].who !== (ownerOK(s) ? "host" : "guest")) return json(403, { error: "not_yours" });
+      room.messages.splice(idx, 1);
+      room.seq++;
+      await this.state.storage.put("room", room);
+      return json(200, { ok: true });
+    }
+
+    return json(404, { error: "not_found" });
+  }
+}
+
+export default {
+  async fetch(req, env) {
+    const url = new URL(req.url);
+    const p = url.pathname;
+    const method = req.method.toUpperCase();
+    const secret = env.SESSION_SECRET || "";
+    const s = await unsign(cookies(req).sid, secret);
+
+    if (method === "GET" && (p === "/" || p === "/index.html")) {
+      return new Response(HTML, { headers: {
+        "content-type": "text/html; charset=utf-8", "cache-control": "no-store",
+        "x-frame-options": "DENY", "referrer-policy": "no-referrer", "x-content-type-options": "nosniff"
+      }});
+    }
+
+    if (method === "POST" && p === "/api/login") {
+      let b = {};
+      try { b = await req.json(); } catch (e) {}
+      if (!await verifyPassword(b.password, env.OWNER_PASSWORD_HASH)) return json(401, { error: "bad_password" });
+      const token = await sign({ role: "owner", exp: Date.now() + 12 * 3600 * 1000 }, secret);
+      return json(200, { ok: true, role: "owner" }, {
+        "set-cookie": "sid=" + encodeURIComponent(token) + "; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=43200"
+      });
+    }
+    if (method === "POST" && p === "/api/logout") {
+      return json(200, { ok: true }, { "set-cookie": "sid=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0" });
+    }
+    if (method === "GET" && p === "/api/build") {
+      return json(200, { build: BUILD });
+    }
+    if (method === "GET" && p === "/api/me") {
+      if (!s) return json(200, { role: "anon" });
+      return json(200, { role: s.role, code: s.code || null });
+    }
+    if (method === "GET" && p === "/api/media") {
+      const code = String(url.searchParams.get("c") || "").toUpperCase();
+      const target = String(url.searchParams.get("u") || "");
+      if (!/^[A-Z0-9]{4,8}$/.test(code) || !/^https?:\\/\\//i.test(target)) return new Response("forbidden", { status: 403 });
+      const stubM = env.ROOMS_DO.get(env.ROOMS_DO.idFromName(code));
+      const stM = await stubM.fetch(new Request("https://room/state", { headers: { cookie: req.headers.get("cookie") || "" } }));
+      if (stM.status !== 200) return new Response("forbidden", { status: 403 });
+      let cur = null;
+      try { const sj = await stM.json(); cur = sj && sj.state && sj.state.src && sj.state.src.url; } catch (e) {}
+      if (!cur || cur !== target) return new Response("forbidden", { status: 403 });
+      const rng = req.headers.get("range") || "";
+      let up;
+      try {
+        up = await fetch(target, { redirect: "follow", headers: rng ? { range: rng } : {} });
+      } catch (e) { return new Response("upstream error", { status: 502 }); }
+      if (!up.ok && up.status !== 206) return new Response("upstream " + up.status, { status: 502 });
+      const h = new Headers();
+      h.set("content-type", up.headers.get("content-type") || "application/octet-stream");
+      for (const k of ["content-length", "content-range", "accept-ranges", "last-modified", "etag"]) {
+        const v = up.headers.get(k);
+        if (v) h.set(k, v);
+      }
+      if (!h.get("accept-ranges")) h.set("accept-ranges", "bytes");
+      h.set("cache-control", "no-store");
+      h.set("x-content-type-options", "nosniff");
+      return new Response(up.body, { status: up.status, headers: h });
+    }
+
+    if (method === "GET" && p === "/api/ice") {
+      const servers = [{ urls: ["stun:stun.l.google.com:19302", "stun:stun1.l.google.com:19302", "stun:stun.cloudflare.com:3478"] }];
+      let turn = false;
+      const kid = String(env.TURN_KEY_ID || "").trim();
+      const ksec = String(env.TURN_KEY_SECRET || "").trim();
+      if (kid && ksec) {
+        if (TURN_CACHE.servers && Date.now() - TURN_CACHE.at < 3600000) {
+          for (const s of TURN_CACHE.servers) servers.push(s);
+          turn = true;
+        } else {
+          try {
+            const tr = await fetch("https://rtc.live.cloudflare.com/v1/turn/keys/" + kid + "/credentials/generate", {
+              method: "POST",
+              headers: { "authorization": "Bearer " + ksec, "content-type": "application/json" },
+              body: JSON.stringify({ ttl: 86400 })
+            });
+            if (tr.ok) {
+              const tj = await tr.json();
+              const list = tj && tj.iceServers ? (Array.isArray(tj.iceServers) ? tj.iceServers : [tj.iceServers]) : [];
+              if (list.length) {
+                TURN_CACHE = { at: Date.now(), servers: list };
+                for (const s of list) servers.push(s);
+                turn = true;
+              }
+            }
+          } catch (e) {}
+        }
+      } else {
+        const tu = String(env.TURN_URL || "").trim();
+        const tn = String(env.TURN_USER || "").trim();
+        const tp = String(env.TURN_PASS || "").trim();
+        if (tu && tn && tp) { servers.push({ urls: tu.split(","), username: tn, credential: tp }); turn = true; }
+      }
+      return json(200, { iceServers: servers, turn: turn });
+    }
+    if (method === "POST" && p === "/api/resolve") {
+      if (!ownerOK(s)) return json(403, { error: "owner_only" });
+      let b = {};
+      try { b = await req.json(); } catch (e) {}
+      return json(200, await resolveMedia(b.url));
+    }
+    if (method === "POST" && p === "/api/rooms") {
+      if (!ownerOK(s)) return json(403, { error: "owner_only" });
+      const code = code5();
+      const invite = b64url(crypto.getRandomValues(new Uint8Array(16)));
+      const stub = env.ROOMS_DO.get(env.ROOMS_DO.idFromName(code));
+      await stub.fetch(new Request("https://room/init", {
+        method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ code: code, invite: invite })
+      }));
+      return json(201, { code: code, invite: invite });
+    }
+
+    const mp = p.match(/^\\/api\\/rooms\\/([A-Z0-9]{4,8})\\/ping$/);
+    if (mp) {
+      let pb = {};
+      try { pb = await req.json(); } catch (e) {}
+      const cf = req.cf || {};
+      const stubP = env.ROOMS_DO.get(env.ROOMS_DO.idFromName(mp[1]));
+      return stubP.fetch(new Request("https://room/ping", {
+        method: "POST",
+        headers: { "content-type": "application/json", cookie: req.headers.get("cookie") || "" },
+        body: JSON.stringify({ id: String(pb.id || ""), leave: !!pb.leave, country: String(cf.country || "").toUpperCase() })
+      }));
+    }
+
+    const m = p.match(/^\\/api\\/rooms\\/([A-Z0-9]{4,8})\\/(join|state|chat|react|del)$/);
+    if (m) {
+      const stub = env.ROOMS_DO.get(env.ROOMS_DO.idFromName(m[1]));
+      const target = new URL("https://room/" + m[2] + (url.search || ""));
+      return stub.fetch(new Request(target.toString(), {
+        method: method,
+        headers: req.headers,
+        body: method === "POST" ? await req.text() : undefined
+      }));
+    }
+
+    return json(404, { error: "not_found" });
+  }
+};
+`;
+
+fs.writeFileSync(path.join(__dirname, "worker.js"), worker);
+console.log("worker.js written", worker.length, "bytes");
