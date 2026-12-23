@@ -58,3 +58,17 @@ with a manual deploy. Deno Deploy is the fallback host (20 GiB/month egress).
 - Free Render service sleeps after 15 quiet minutes; the cron ping prevents it in the
   hours people watch.
 - Cloudflare TURN / phone-file relay was already dropped (not free).
+
+## Drive throttling (learned 2026-12-23, 12:00-12:25 Cairo)
+- Google answers a busy Drive file with an HTML page titled "Google Drive - Quota exceeded",
+  status 200, about 2 KB. It is per-file and per-egress-IP: it came and went minute to minute,
+  and the same URL worked from one address while failing from Cloudflare's and Render's.
+- Google also refuses large open-ended ranges: 1 MB chunks return 206 at full speed while
+  4 MB chunks return the quota page. The proxy now uses 1 MB chunks everywhere.
+- A Drive file that is NOT shared publicly redirects to accounts.google.com/ServiceLogin
+  (its /view page returns 401). The proxy then streams Google's sign-in HTML and the player
+  says the format is unsupported. Fix is on the user's side: share as "Anyone with the link".
+- Diagnose with: curl -sL -o /dev/null -w '%{http_code} %{content_type}\n' -H 'range: bytes=0-1023' \
+  'https://drive.usercontent.google.com/download?id=<ID>&export=download&confirm=t'
+  206 video/mp4 = playable; 200 text/html = quota page; sign-in redirect = private file.
+- /api/relaycheck on the Render app performs a live relay call and reports what it got.

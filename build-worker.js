@@ -334,7 +334,7 @@ export default {
       if (!rsecret || !/^https?:\\/\\//i.test(tgt)) return new Response("forbidden", { status: 403 });
       if (!safeEq(sig, await hmac("relay:" + tgt, rsecret))) return new Response("forbidden", { status: 403 });
       const rrng = String(req.headers.get("range") || "").trim();
-      const RCHUNK = 1024 * 1024;
+      const RCHUNK = 256 * 1024;
       let rUp = rrng;
       const rrm = /^bytes=(\\d+)-(\\d*)$/.exec(rrng);
       if (!rrm) rUp = "bytes=0-" + (RCHUNK - 1);
@@ -368,7 +368,7 @@ export default {
       // while a bounded range comes back at full speed. So never ask upstream for the whole
       // file: turn "bytes=A-" or no Range at all into a bounded chunk. The browser keeps
       // fetching the next chunk as it plays, because the reply still carries the full size.
-      const CHUNK = 1024 * 1024;
+      const CHUNK = 256 * 1024;
       let upRange = rng;
       const rm = /^bytes=(\\d+)-(\\d*)$/.exec(rng);
       if (!rm) upRange = "bytes=0-" + (CHUNK - 1);
