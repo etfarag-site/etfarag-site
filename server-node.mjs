@@ -137,6 +137,41 @@ function ghUpload(filePath, name) {
   });
 }
 
+// What a film is called. The store names an asset "<ROOM>__<id>.mp4", which is no use in
+// a list, so the name the phone sent is kept in one small file next to the films.
+let META_CACHE = { at: 0, value: null };
+async function ghFilmMeta() {
+  if (Date.now() - META_CACHE.at < 60000) return META_CACHE.value;
+  try {
+    const r = await fetch(`https://api.github.com/repos/${GH_REPO}/contents/films.json`, {
+      headers: { authorization: "token " + GH_TOKEN, accept: "application/vnd.github+json", "user-agent": "etfarag" }
+    });
+    if (!r.ok) { META_CACHE = { at: Date.now(), value: {} }; return {}; }
+    const j = await r.json();
+    const obj = JSON.parse(Buffer.from(String(j.content || ""), "base64").toString("utf8") || "{}");
+    META_CACHE = { at: Date.now(), value: obj && typeof obj === "object" ? obj : {} };
+    return META_CACHE.value;
+  } catch (e) { return {}; }
+}
+async function ghFilmMetaSet(fid, info) {
+  try {
+    const url = `https://api.github.com/repos/${GH_REPO}/contents/films.json`;
+    const hdr = { authorization: "token " + GH_TOKEN, accept: "application/vnd.github+json", "user-agent": "etfarag", "content-type": "application/json" };
+    let cur = {}, sha = null;
+    const r = await fetch(url, { headers: hdr });
+    if (r.ok) {
+      const j = await r.json();
+      sha = j.sha;
+      try { cur = JSON.parse(Buffer.from(String(j.content || ""), "base64").toString("utf8") || "{}") || {}; } catch (e) { cur = {}; }
+    }
+    cur[fid] = Object.assign({}, cur[fid] || {}, info, { at: (cur[fid] && cur[fid].at) || new Date().toISOString() });
+    const body = { message: "film " + fid, content: Buffer.from(JSON.stringify(cur)).toString("base64") };
+    if (sha) body.sha = sha;
+    await fetch(url, { method: "PUT", headers: hdr, body: JSON.stringify(body) });
+    META_CACHE = { at: 0, value: null };
+  } catch (e) { console.error("film meta write failed", e && e.message); }
+}
+
 async function ghAssets() {
   const out = [];
   const rid = await ghRelease();
@@ -356,11 +391,16 @@ function verifyLocalPassword(pw, stored) {
 // Runs after the page has already been told the film is ready.
 async function makeDurable(rec, code, fid) {
   if (rec.asset || rec.uploading) return;
+  rec.shownName = rec.shownName || rec.name || "";
   rec.uploading = true;
   try {
     const already = await ghFind(fid, null).catch(() => null);
     const up = already && already.id ? already : await ghUpload(rec.path, code + "__" + fid + ".mp4");
-    if (up && up.id) { rec.asset = up.id; rec.name = up.name; console.log("durable copy ok", fid, up.size); }
+    if (up && up.id) {
+      rec.asset = up.id; rec.name = up.name;
+      console.log("durable copy ok", fid, up.size);
+      ghFilmMetaSet(fid, { name: rec.shownName || "", size: up.size, room: code }).catch(() => {});
+    }
     else console.error("durable copy failed", fid);
   } catch (e) { console.error("durable copy failed", fid, e && e.message); }
   rec.uploading = false;
@@ -568,7 +608,10 @@ const server = http.createServer(async (req, res) => {
       const me = await worker.fetch(new Request(url.replace(pathname, "/api/me"), { headers }), env);
       const mj = await me.json().catch(() => ({}));
       if (mj.role !== "owner") return jsonOut(res, 403, { error: "host_only" });
-      const size = Number(JSON.parse(body ? body.toString("utf8") : "{}").size) || 0;
+      let initBody = {};
+      try { initBody = JSON.parse(body ? body.toString("utf8") : "{}"); } catch (e) {}
+      const size = Number(initBody.size) || 0;
+      const shownName = String(initBody.name || "").slice(0, 120);
       if (!size || size > MAX_FILE) return jsonOut(res, 413, { error: "too_big", max: MAX_FILE });
       let total = 0;
       for (const u of uploads.values()) total += u.size;
@@ -580,7 +623,7 @@ const server = http.createServer(async (req, res) => {
       const id = Math.random().toString(36).slice(2, 12);
       const file = path.join(UP_DIR, id + ".bin");
       fs.writeFileSync(file, Buffer.alloc(0));
-      uploads.set(id, { code: upInit[1], path: file, size, got: 0, at: Date.now() });
+      uploads.set(id, { code: upInit[1], path: file, size, got: 0, at: Date.now(), name: shownName });
       return jsonOut(res, 200, { id, chunk: CH });
     }
     const upDone = pathname.match(/^\/api\/rooms\/([A-Z0-9]{4,8})\/upload\/([a-z0-9]+)\/done$/);
@@ -608,6 +651,47 @@ const server = http.createServer(async (req, res) => {
       const member = mj.role === "owner" || (mj.role === "guest" && String(mj.code || "").toUpperCase() === rec.code);
       if (!member) return jsonOut(res, 403, { error: "not_invited" });
       return serveFilm(req, res, rec);
+    }
+
+    // --- every film we keep, for the owner only («المحفوظات») ---
+    const filmsApi = pathname.match(/^\/api\/films$/);
+    if (filmsApi && req.method === "GET") {
+      const me = await worker.fetch(new Request(url.replace(pathname, "/api/me"), { headers }), env);
+      const mj = await me.json().catch(() => ({}));
+      if (mj.role !== "owner") return jsonOut(res, 403, { error: "host_only" });
+      const [list, meta] = await Promise.all([ghAssets().catch(() => []), ghFilmMeta().catch(() => ({}))]);
+      const films = list
+        .filter((a) => /\.mp4$/i.test(String(a.name || "")))
+        .sort((a, b) => (String(a.created_at) < String(b.created_at) ? 1 : -1))
+        .map((a) => {
+          const fid = String(a.name).replace(/\.mp4$/i, "").split("__").pop();
+          const m = meta[fid] || {};
+          const token = shareToken(fid);
+          return {
+            id: fid,
+            room: String(a.name).split("__")[0] || "",
+            name: m.name || "",
+            size: a.size,
+            at: a.created_at,
+            path: "/s/" + token,
+            url: proto + "://" + host + "/s/" + token,
+          };
+        });
+      return jsonOut(res, 200, { films: films });
+    }
+    // Put a film he already has into a room (from «المحفوظات»), without uploading it again.
+    const useFilm = pathname.match(/^\/api\/rooms\/([A-Z0-9]{4,8})\/use-film$/);
+    if (useFilm && req.method === "POST") {
+      const me = await worker.fetch(new Request(url.replace(pathname, "/api/me"), { headers }), env);
+      const mj = await me.json().catch(() => ({}));
+      if (mj.role !== "owner") return jsonOut(res, 403, { error: "host_only" });
+      let ub = {};
+      try { ub = JSON.parse(body ? body.toString("utf8") : "{}"); } catch (e) {}
+      const fid = String(ub.fid || "").replace(/[^a-z0-9]/g, "");
+      const rec = fid ? await filmRec(fid) : null;
+      if (!rec) return jsonOut(res, 404, { error: "no_file" });
+      const ok = await putRoomFilm(useFilm[1], fid);
+      return jsonOut(res, ok ? 200 : 500, { ok: ok, url: "/api/file/" + fid });
     }
 
     // --- the public film link: /s/<token> is the player page, /v/<token> is the film ---

@@ -173,6 +173,7 @@
       <div class="row">
         <button class="btn primary" id="btnCreate">اعمل غرفة جديدة</button>
         <button class="btn ghost" id="btnJoinOpen">عندي لينك دعوة</button>
+        <button class="btn ghost" id="btnFilmsHome">المحفوظات</button>
       </div>
       <div id="joinBox" class="hidden" style="margin-top:14px">
         <input class="field" id="codeInput" placeholder="الصق لينك الدعوة هنا" style="font-size:14px">
@@ -193,6 +194,7 @@
         <button class="chip livechip hidden" id="btnOpenAdd" type="button">شغّل +</button>
         <button class="btn ghost small" id="btnCopyLink" title="انسخ لينك الدعوة">دعوة</button>
         <button class="btn ghost small hidden" id="btnFilmLink" title="لينك الفيلم">لينك الفيلم</button>
+        <button class="btn ghost small hidden" id="btnFilms" title="الفيلم المحفوظة">المحفوظات</button>
       </div>
     </div>
 
@@ -255,6 +257,16 @@
     <div id="peopleList" class="peopleList"></div>
   </div>
 </div>
+  <div id="filmsBackdrop" class="backdrop hidden"></div>
+  <div id="filmsSheet" class="sheet hidden">
+    <div class="sheetHead">
+      <strong style="font-size:15px">المحفوظات</strong>
+      <button class="btn ghost small" id="btnCloseFilms" type="button">قفل</button>
+    </div>
+    <p class="hint">كل فيلم رفعته محفوظ عندنا. دوس «شغّله» يفتح في أوضة جديدة، أو «لينك» تاخد اللينك بتاعه.</p>
+    <div id="filmsList" class="filmsList"></div>
+  </div>
+
   <div id="linkBackdrop" class="backdrop hidden"></div>
   <div id="linkSheet" class="sheet hidden">
     <div class="sheetHead">
@@ -278,6 +290,16 @@
   "use strict";
   var $ = function(s){ return document.querySelector(s); };
   var HOST_PREFIX = "watc7-";
+  (function(){
+    var st = document.createElement("style");
+    st.textContent = ".filmsList{display:flex;flex-direction:column;gap:10px;max-height:62vh;overflow:auto}"
+      + ".filmRow{border:1px solid rgba(255,255,255,.12);border-radius:14px;padding:10px 12px}"
+      + ".filmRow .fn{font-size:14px;font-weight:600;margin-bottom:2px;word-break:break-word}"
+      + ".filmRow .fm{font-size:11.5px;opacity:.6;margin-bottom:8px}"
+      + ".filmRow .fa{display:flex;gap:8px}"
+      + ".filmRow .fa .btn{padding:9px 14px;font-size:13px}";
+    document.head.appendChild(st);
+  })();
   var PEER_OPTS = { debug:1, config:{ iceServers:[
     {urls:"stun:stun.l.google.com:19302"},
     {urls:"stun:stun1.l.google.com:19302"},
@@ -1022,6 +1044,83 @@
   $("#btnSend").addEventListener("click", sendChat);
   $("#replyCancel").addEventListener("click", function(){ S.replyTo = null; showReplyBar(); });
   chatInput.addEventListener("keydown", function(e){ if(e.key==="Enter") sendChat(); });
+  // «المحفوظات»: every film we keep, listed for him. The list is the private store, so it
+  // survives restarts; each row can open the film in a fresh room or hand over its link.
+  function filmSize(n){
+    n = Number(n) || 0;
+    if(n >= 1024*1024*1024) return (n/1073741824).toFixed(1) + " جيجا";
+    return Math.max(1, Math.round(n/1048576)) + " ميجا";
+  }
+  function filmDate(iso){
+    try{
+      var d = new Date(iso);
+      return d.toLocaleDateString("ar-EG", {day:"numeric", month:"long"}) + " · " + d.toLocaleTimeString("ar-EG", {hour:"2-digit", minute:"2-digit"});
+    }catch(e){ return ""; }
+  }
+  function renderFilms(films){
+    var box = document.getElementById("filmsList");
+    if(!box) return;
+    box.innerHTML = "";
+    if(!films.length){ box.innerHTML = '<p class="hint">مفيش أفلام محفوظة لسه. ارفع فيلم من جوه أوضة.</p>'; return; }
+    films.forEach(function(f, i){
+      var row = document.createElement("div");
+      row.className = "filmRow";
+      var name = document.createElement("div");
+      name.className = "fn";
+      name.textContent = f.name || ("فيلم " + (i + 1));
+      var meta = document.createElement("div");
+      meta.className = "fm";
+      meta.textContent = filmSize(f.size) + " · " + filmDate(f.at);
+      var acts = document.createElement("div");
+      acts.className = "fa";
+      var play = document.createElement("button");
+      play.className = "btn primary";
+      play.textContent = "شغّله";
+      play.addEventListener("click", function(){ playSavedFilm(f.id, play); });
+      var link = document.createElement("button");
+      link.className = "btn ghost";
+      link.textContent = "لينك";
+      link.addEventListener("click", function(){ showFilmLinkUrl(f.url); });
+      acts.appendChild(play);
+      acts.appendChild(link);
+      row.appendChild(name);
+      row.appendChild(meta);
+      row.appendChild(acts);
+      box.appendChild(row);
+    });
+  }
+  function openFilms(){
+    var sh = document.getElementById("filmsSheet"), bk = document.getElementById("filmsBackdrop");
+    if(sh) sh.classList.remove("hidden");
+    if(bk) bk.classList.remove("hidden");
+    var box = document.getElementById("filmsList");
+    if(box) box.innerHTML = '<p class="hint">بجيب الأفلام…</p>';
+    api("/api/films").then(function(r){
+      var d = (r && r.body) || {};
+      if(r.status !== 200 || !d.films){ if(box) box.innerHTML = '<p class="hint">مش قادر أجيب الأفلام دلوقتي. جرّب تاني.</p>'; return; }
+      renderFilms(d.films);
+    }).catch(function(){ if(box) box.innerHTML = '<p class="hint">مش قادر أجيب الأفلام دلوقتي. جرّب تاني.</p>'; });
+  }
+  function closeFilms(){
+    var sh = document.getElementById("filmsSheet"), bk = document.getElementById("filmsBackdrop");
+    if(sh) sh.classList.add("hidden");
+    if(bk) bk.classList.add("hidden");
+  }
+  // A saved film opens in a room of its own: the room is how the two of them watch together,
+  // and it gets the film without uploading anything again.
+  function playSavedFilm(fid, btn){
+    if(btn){ btn.disabled = true; btn.textContent = "بيفتح…"; }
+    api("/api/rooms", {method:"POST", body:"{}"}).then(function(r){
+      var d = (r && r.body) || {};
+      if(r.status !== 201 || !d.code){ if(btn){ btn.disabled = false; btn.textContent = "شغّله"; } toast("مش قادر أفتح أوضة. جرّب تاني."); return; }
+      api("/api/rooms/" + d.code + "/use-film", {method:"POST", body: JSON.stringify({fid: fid})}).then(function(r2){
+        if(r2.status !== 200){ if(btn){ btn.disabled = false; btn.textContent = "شغّله"; } toast("مش قادر أشغّل الفيلم. جرّب تاني."); return; }
+        closeFilms();
+        location.hash = "#h=" + d.code;
+        location.reload();
+      });
+    }).catch(function(){ if(btn){ btn.disabled = false; btn.textContent = "شغّله"; } toast("مش قادر أفتح أوضة. جرّب تاني."); });
+  }
   // A film the site stores has a public link of its own (/s/<token>). The room only asks the
   // server for it: the same film always gets the same link, and it keeps working after a
   // restart because the film itself lives in the store.
@@ -1035,11 +1134,23 @@
     if(!b) return;
     if(S.role === "host" && filmId()) b.classList.remove("hidden");
     else b.classList.add("hidden");
+    var fb = document.getElementById("btnFilms");
+    if(fb){ if(S.role === "host") fb.classList.remove("hidden"); else fb.classList.add("hidden"); }
   }
   function closeLinkSheet(){
     var sh = document.getElementById("linkSheet"), bk = document.getElementById("linkBackdrop");
     if(sh) sh.classList.add("hidden");
     if(bk) bk.classList.add("hidden");
+  }
+  function showFilmLinkUrl(url){
+    if(!url){ toast("مفيش لينك للفيلم ده"); return; }
+    S.filmLink = url;
+    var inp = document.getElementById("filmLinkInput");
+    if(inp) inp.value = url;
+    var sh = document.getElementById("linkSheet"), bk = document.getElementById("linkBackdrop");
+    if(sh) sh.classList.remove("hidden");
+    if(bk) bk.classList.remove("hidden");
+    if(inp) setTimeout(function(){ try{ inp.focus(); }catch(e){} }, 150);
   }
   function showFilmLink(){
     var fid = filmId();
@@ -1047,13 +1158,7 @@
     api("/api/share/"+fid).then(function(r){
       var d = (r && r.body) || {};
       if(r.status !== 200 || !d.url){ toast("مش قادر أطلع لينك الفيلم دلوقتي. جرّب تاني."); return; }
-      S.filmLink = d.url;
-      var inp = document.getElementById("filmLinkInput");
-      if(inp) inp.value = d.url;
-      var sh = document.getElementById("linkSheet"), bk = document.getElementById("linkBackdrop");
-      if(sh) sh.classList.remove("hidden");
-      if(bk) bk.classList.remove("hidden");
-      if(inp) setTimeout(function(){ try{ inp.focus(); inp.select(); }catch(e){} }, 150);
+      showFilmLinkUrl(d.url);
     }).catch(function(){ toast("مش قادر أطلع لينك الفيلم دلوقتي. جرّب تاني."); });
   }
   function copyFilmLink(){
@@ -1077,6 +1182,11 @@
     window.location.href = "https://wa.me/?text=" + encodeURIComponent(S.filmLink);
   });
   $("#btnCloseLink").addEventListener("click", closeLinkSheet);
+  document.addEventListener("click", function(e){
+    if(e.target && e.target.id === "btnFilms") openFilms();
+    if(e.target && e.target.id === "btnFilmsHome") openFilms();
+    if(e.target && (e.target.id === "btnCloseFilms" || e.target.id === "filmsBackdrop")) closeFilms();
+  });
   $("#btnCopyLink").addEventListener("click", function(){
     var link = location.origin + location.pathname + "#r=" + S.code + "&i=" + S.invite;
     if(navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(link).then(function(){toast("اتنسخ");}, function(){toast(link);});
