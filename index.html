@@ -893,19 +893,40 @@
       while(inflight < concurrency && next < parts && !finished){ send(next++); }
       if(!finished && Object.keys(doneSet).length >= parts) finish();
     }
+    // Byte-level progress: a big piece must show movement while it is still going,
+    // otherwise a slow link looks like nothing is happening at all.
+    var prog = {}, lastPaint = 0;
+    function paint(force){
+      var w = Date.now();
+      if(!force && w - lastPaint < 200) return;
+      lastPaint = w;
+      var sent = Object.keys(doneSet).length * CH, k;
+      for(k in prog) sent += prog[k];
+      if(sent > total) sent = total;
+      var pc = Math.round(sent * 100 / total);
+      setStatus("بنرفع الفيلم… " + pc + "% (" + Math.round(sent / 1048576) + " من " + Math.round(total / 1048576) + " ميجا)");
+    }
     function send(i){
       inflight++;
-      var slice = f.slice(i*CH, Math.min((i+1)*CH, f.size));
-      var ctl = null, timer = null;
-      try { ctl = new AbortController(); timer = setTimeout(function(){ try{ ctl.abort(); }catch(e){} }, 120000); } catch(e) {}
-      fetch("/api/rooms/"+S.code+"/upload/"+id+"/part?i="+i, {method:"POST", body: slice, headers:{"content-type":"application/octet-stream"}, signal: ctl ? ctl.signal : undefined})
-        .then(function(res){
-          if(timer) clearTimeout(timer);
-          if(res.ok){ fails = 0; doneSet[i] = 1; setStatus("بنرفع الفيلم… " + pct() + "% (" + Math.round(Object.keys(doneSet).length * CH / 1048576) + " من " + Math.round(total / 1048576) + " ميجا)"); inflight--; pump(); return; }
-          if(res.status === 404 || res.status === 409 || res.status === 410){ inflight--; restart(); return; }
-          inflight--; retry(i);
-        })
-        .catch(function(){ if(timer) clearTimeout(timer); inflight--; retry(i); });
+      var start = i * CH, end = Math.min((i + 1) * CH, f.size);
+      var slice = f.slice(start, end);
+      var xhr = new XMLHttpRequest();
+      var timer = setTimeout(function(){ try{ xhr.abort(); }catch(e){} }, 180000);
+      prog[i] = 0;
+      xhr.open("POST", "/api/rooms/"+S.code+"/upload/"+id+"/part?i="+i);
+      xhr.setRequestHeader("content-type", "application/octet-stream");
+      xhr.upload.onprogress = function(e){ if(e.lengthComputable){ prog[i] = e.loaded; paint(false); } };
+      function finish(){
+        clearTimeout(timer);
+        delete prog[i];
+        if(xhr.status >= 200 && xhr.status < 300){ fails = 0; doneSet[i] = 1; paint(true); inflight--; pump(); return; }
+        if(xhr.status === 404 || xhr.status === 409 || xhr.status === 410){ inflight--; restart(); return; }
+        inflight--; retry(i);
+      }
+      xhr.onload = finish;
+      xhr.onerror = function(){ clearTimeout(timer); delete prog[i]; inflight--; retry(i); };
+      xhr.onabort = function(){ clearTimeout(timer); delete prog[i]; inflight--; retry(i); };
+      xhr.send(slice);
     }
     function retry(i){
       tries[i] = (tries[i] || 0) + 1;
