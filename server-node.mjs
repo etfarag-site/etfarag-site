@@ -227,6 +227,31 @@ function mintOwnerCookie() {
     return "sid=" + body + "." + mac;
   } catch (e) { return ""; }
 }
+// The owner password can be rotated without touching Render's env editor (which ignores
+// programmatic input): the hash lives in a file in the private media repo. When that file
+// exists it is the only accepted password; when it does not, the env hash decides as before.
+let PW_CACHE = { at: 0, value: null };
+async function ghPasswordHash() {
+  if (Date.now() - PW_CACHE.at < 60000) return PW_CACHE.value;
+  try {
+    const r = await fetch(`https://api.github.com/repos/${GH_REPO}/contents/pw.txt`, {
+      headers: { authorization: "token " + GH_TOKEN, accept: "application/vnd.github+json" }
+    });
+    if (!r.ok) { PW_CACHE = { at: Date.now(), value: null }; return null; }
+    const j = await r.json();
+    const txt = Buffer.from(String(j.content || ""), "base64").toString("utf8").trim();
+    PW_CACHE = { at: Date.now(), value: txt || null };
+    return PW_CACHE.value;
+  } catch (e) { return null; }
+}
+function verifyLocalPassword(pw, stored) {
+  const parts = String(stored || "").split(":");
+  if (parts.length !== 2 || !parts[0] || !parts[1]) return false;
+  const clean = String(pw || "").replace(/\s+/g, "").toLowerCase();
+  const hex = crypto.pbkdf2Sync(clean, Buffer.from(parts[0], "base64url"), 1000, 32, "sha256").toString("hex");
+  return hex === parts[1];
+}
+
 async function putRoomFilm(code, fid) {
   try {
     const u = new URL("http://local/api/rooms/" + code + "/state");
@@ -262,6 +287,7 @@ const env = {
 const server = http.createServer(async (req, res) => {
   try {
     const host = req.headers.host || "localhost";
+    const earlyPath = (req.url || "").split("?")[0];
     const proto = req.headers["x-forwarded-proto"] || "http";
     const url = `${proto}://${host}${req.url}`;
     const chunks = [];
@@ -269,6 +295,17 @@ const server = http.createServer(async (req, res) => {
     const body = chunks.length ? Buffer.concat(chunks) : undefined;
     const headers = {};
     for (const [k, v] of Object.entries(req.headers)) if (v !== undefined) headers[k] = v;
+    // Owner login: a hash kept in the private media repo, when present, is the password.
+    if (earlyPath === "/api/login" && req.method === "POST") {
+      const stored = await ghPasswordHash();
+      if (stored) {
+        let pw = "";
+        try { pw = String(JSON.parse(body ? body.toString("utf8") : "{}").password || ""); } catch (e) {}
+        if (!verifyLocalPassword(pw, stored)) return jsonOut(res, 401, { error: "bad_password" });
+        res.writeHead(200, { "content-type": "application/json; charset=utf-8", "set-cookie": mintOwnerCookie() + "; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=43200", "cache-control": "no-store" });
+        return res.end(JSON.stringify({ ok: true, role: "owner" }));
+      }
+    }
     const init = { method: req.method, headers, redirect: "manual" };
     if (req.method !== "GET" && req.method !== "HEAD" && body) init.body = body;
     const r = new Request(url, init);
