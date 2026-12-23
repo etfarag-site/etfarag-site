@@ -317,10 +317,19 @@ export default {
       let cur = null;
       try { const sj = await stM.json(); cur = sj && sj.state && sj.state.src && sj.state.src.url; } catch (e) {}
       if (!cur || cur !== target) return new Response("forbidden", { status: 403 });
-      const rng = req.headers.get("range") || "";
+      const rng = String(req.headers.get("range") || "").trim();
+      // Google Drive (and some other hosts) throttle an open-ended download to a trickle,
+      // while a bounded range comes back at full speed. So never ask upstream for the whole
+      // file: turn "bytes=A-" or no Range at all into a bounded chunk. The browser keeps
+      // fetching the next chunk as it plays, because the reply still carries the full size.
+      const CHUNK = 4 * 1024 * 1024;
+      let upRange = rng;
+      const rm = /^bytes=(\d+)-(\d*)$/.exec(rng);
+      if (!rm) upRange = "bytes=0-" + (CHUNK - 1);
+      else if (!rm[2]) { const st = Number(rm[1]); upRange = "bytes=" + st + "-" + (st + CHUNK - 1); }
       let up;
       try {
-        up = await fetch(target, { redirect: "follow", headers: rng ? { range: rng } : {} });
+        up = await fetch(target, { redirect: "follow", headers: { range: upRange } });
       } catch (e) { return new Response("upstream error", { status: 502 }); }
       if (!up.ok && up.status !== 206) return new Response("upstream " + up.status, { status: 502 });
       const h = new Headers();
