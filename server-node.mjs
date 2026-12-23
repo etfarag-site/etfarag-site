@@ -6,6 +6,7 @@
    Run: WP_BUILD=... node build-worker.js && cp worker.js worker.mjs && node server-node.mjs
 */
 import http from "node:http";
+import https from "node:https";
 import fs from "node:fs";
 import path from "node:path";
 import { Readable } from "node:stream";
@@ -22,7 +23,7 @@ function loadVars() {
       if (i > 0) out[line.slice(0, i).trim()] = line.slice(i + 1).trim();
     }
   }
-  for (const k of ["OWNER_PASSWORD_HASH", "SESSION_SECRET", "DATA_DIR", "PORT", "TURN_KEY_ID", "TURN_KEY_SECRET", "TURN_URL", "TURN_USER", "TURN_PASS", "CF_RELAY", "RELAY_SECRET"]) {
+  for (const k of ["OWNER_PASSWORD_HASH", "SESSION_SECRET", "DATA_DIR", "PORT", "TURN_KEY_ID", "TURN_KEY_SECRET", "TURN_URL", "TURN_USER", "TURN_PASS", "CF_RELAY", "RELAY_SECRET", "GH_TOKEN", "GH_REPO", "GH_TAG"]) {
     if (process.env[k]) out[k] = process.env[k];
   }
   return out;
@@ -59,6 +60,107 @@ function jsonOut(res, code, obj) {
   const b = Buffer.from(JSON.stringify(obj));
   res.writeHead(code, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", "content-length": b.length });
   res.end(b);
+}
+
+/* ---------- durable film store: GitHub release assets ----------
+   The phone uploads to this server as before; the finished film is pushed to a release
+   in a private repo we already own, so it survives a restart. Playback streams back from
+   GitHub with Range, and a local copy is used while it is still on disk. */
+const GH_TOKEN = String(VARS.GH_TOKEN || "").trim();
+const GH_REPO = String(VARS.GH_REPO || "etfarag-site/etfarag-media").trim();
+const GH_TAG = String(VARS.GH_TAG || "films").trim();
+let GH_RELEASE = null;
+const ghUrlCache = new Map(); // assetId -> { url, exp }
+
+async function ghRelease() {
+  if (GH_RELEASE && Date.now() < GH_RELEASE.exp) return GH_RELEASE.id;
+  const r = await fetch(`https://api.github.com/repos/${GH_REPO}/releases/tags/${GH_TAG}`, {
+    headers: { authorization: "token " + GH_TOKEN, accept: "application/vnd.github+json", "user-agent": "etfarag" }
+  });
+  if (!r.ok) return null;
+  const j = await r.json();
+  GH_RELEASE = { id: j.id, exp: Date.now() + 10 * 60 * 1000 };
+  return j.id;
+}
+
+function ghUpload(filePath, name) {
+  return new Promise(async (resolve) => {
+    const rid = await ghRelease();
+    if (!rid) return resolve(null);
+    const size = fs.statSync(filePath).size;
+    const req = https.request({
+      method: "POST",
+      host: "uploads.github.com",
+      path: `/repos/${GH_REPO}/releases/${rid}/assets?name=${encodeURIComponent(name)}`,
+      headers: {
+        authorization: "token " + GH_TOKEN,
+        "content-type": "video/mp4",
+        "content-length": size,
+        "user-agent": "etfarag"
+      }
+    }, (res) => {
+      let body = "";
+      res.on("data", (c) => { body += c; });
+      res.on("end", () => {
+        if (res.statusCode >= 200 && res.statusCode < 300) {
+          try { const j = JSON.parse(body); return resolve({ id: j.id, size: j.size, name: j.name }); } catch (e) {}
+        }
+        console.error("gh upload failed", res.statusCode, body.slice(0, 200));
+        resolve(null);
+      });
+    });
+    req.on("error", (e) => { console.error("gh upload error", e.message); resolve(null); });
+    const st = fs.createReadStream(filePath);
+    st.on("error", () => { try { req.destroy(); } catch (e) {} resolve(null); });
+    st.pipe(req);
+  });
+}
+
+async function ghAssets() {
+  const out = [];
+  const rid = await ghRelease();
+  if (!rid) return out;
+  let page = 1;
+  for (;;) {
+    const r = await fetch(`https://api.github.com/repos/${GH_REPO}/releases/${rid}/assets?per_page=100&page=${page}`, {
+      headers: { authorization: "token " + GH_TOKEN, accept: "application/vnd.github+json", "user-agent": "etfarag" }
+    });
+    if (!r.ok) break;
+    const j = await r.json();
+    if (!Array.isArray(j) || !j.length) break;
+    out.push(...j);
+    if (j.length < 100) break;
+    page++;
+  }
+  return out;
+}
+
+// Signed download URL for an asset, cached until shortly before it expires.
+async function ghAssetUrl(assetId) {
+  const c = ghUrlCache.get(assetId);
+  if (c && Date.now() < c.exp) return c.url;
+  const r = await fetch(`https://api.github.com/repos/${GH_REPO}/releases/assets/${assetId}`, {
+    method: "GET", redirect: "manual",
+    headers: { authorization: "token " + GH_TOKEN, accept: "application/octet-stream", "user-agent": "etfarag" }
+  });
+  const loc = r.headers.get("location");
+  if (!loc) return null;
+  ghUrlCache.set(assetId, { url: loc, exp: Date.now() + 40 * 60 * 1000 });
+  return loc;
+}
+
+// A film is stored as "<ROOMCODE>__<uploadid>.mp4" so a room can find its film again.
+async function ghFind(id, code) {
+  const list = await ghAssets();
+  if (id) {
+    const hit = list.find((a) => String(a.name).endsWith("__" + id + ".mp4"));
+    if (hit) return hit;
+  }
+  if (code) {
+    const mine = list.filter((a) => String(a.name).indexOf(code + "__") === 0);
+    if (mine.length) return mine.sort((a, b) => (a.created_at < b.created_at ? 1 : -1))[0];
+  }
+  return null;
 }
 
 /* ---------- Durable Object shim ---------- */
@@ -154,16 +256,64 @@ const server = http.createServer(async (req, res) => {
       if (!rec || rec.code !== upDone[1]) return jsonOut(res, 404, { error: "no_upload" });
       if (rec.got < rec.size) return jsonOut(res, 409, { error: "incomplete", got: rec.got, size: rec.size });
       rec.ready = true;
-      return jsonOut(res, 200, { url: "/api/file/" + upDone[2], size: rec.size });
+      const fname = upDone[1] + "__" + upDone[2] + ".mp4";
+      let durable = !!rec.asset;
+      if (!durable && !rec.uploading) {
+        rec.uploading = true;
+        try {
+          const already = await ghFind(upDone[2], null).catch(() => null);
+          const up = already && already.id ? already : await ghUpload(rec.path, fname);
+          if (up && up.id) { durable = true; rec.asset = up.id; rec.name = up.name; }
+        } catch (e) { console.error("durable copy failed", e.message); }
+        rec.uploading = false;
+      }
+      return jsonOut(res, 200, { url: "/api/file/" + upDone[2], size: rec.size, durable });
     }
     const fileGet = pathname.match(/^\/api\/file\/([a-z0-9]+)$/);
     if (fileGet && (req.method === "GET" || req.method === "HEAD")) {
-      const rec = uploads.get(fileGet[1]);
+      const fid = fileGet[1];
+      let rec = uploads.get(fid);
+      let asset = null;
+      if (!rec || !rec.ready) {
+        // The disk copy is gone (a restart). The film lives on as a GitHub release asset,
+        // so look it up and serve it from there.
+        try { asset = await ghFind(fid, null); } catch (e) { asset = null; }
+        if (asset && asset.id) {
+          rec = { code: String(asset.name || "").split("__")[0], size: asset.size, ready: true, asset: asset.id, at: Date.now() };
+          uploads.set(fid, rec);
+        }
+      }
       if (!rec || !rec.ready) return jsonOut(res, 404, { error: "no_file" });
       const me = await worker.fetch(new Request(url.replace(pathname, "/api/me"), { headers }), env);
       const mj = await me.json().catch(() => ({}));
       const member = mj.role === "owner" || (mj.role === "guest" && String(mj.code || "").toUpperCase() === rec.code);
       if (!member) return jsonOut(res, 403, { error: "not_invited" });
+      if (!fs.existsSync(rec.path || "")) {
+        const gid = rec.asset || (asset && asset.id);
+        const loc = gid ? await ghAssetUrl(gid) : null;
+        if (!loc) return jsonOut(res, 404, { error: "no_file" });
+        const total0 = rec.size;
+        let s0 = 0, e0 = total0 - 1;
+        const rg0 = /^bytes=(\d+)-(\d*)$/.exec(String(req.headers.range || "").trim());
+        if (rg0) { s0 = Number(rg0[1]); if (rg0[2]) e0 = Math.min(Number(rg0[2]), total0 - 1); }
+        if (s0 >= total0) { res.writeHead(416, { "content-range": "bytes */" + total0 }); return res.end(); }
+        let up;
+        try { up = await fetch(loc, { headers: { range: "bytes=" + s0 + "-" + e0 } }); }
+        catch (e) { return jsonOut(res, 502, { error: "upstream" }); }
+        if (up.status !== 206 && up.status !== 200) {
+          ghUrlCache.delete(gid);
+          return jsonOut(res, 502, { error: "upstream" });
+        }
+        res.writeHead(rg0 ? 206 : 200, {
+          "content-type": "video/mp4",
+          "content-length": String(e0 - s0 + 1),
+          "accept-ranges": "bytes",
+          "content-range": "bytes " + s0 + "-" + e0 + "/" + total0,
+          "cache-control": "no-store",
+        });
+        if (req.method === "HEAD") { try { up.body?.cancel(); } catch (e) {} return res.end(); }
+        return pipeline(Readable.fromWeb(up.body), res).catch(() => { try { res.end(); } catch (e) {} });
+      }
       const total = rec.size;
       let start = 0, end = total - 1;
       const rg = String(req.headers.range || "");
@@ -195,6 +345,49 @@ const server = http.createServer(async (req, res) => {
       const data = fs.readFileSync(path.join(HERE, v.file));
       res.writeHead(200, { "content-type": v.type, "content-length": data.length, "cache-control": "public, max-age=31536000, immutable" });
       return res.end(req.method === "HEAD" ? undefined : data);
+    }
+
+    // A restart empties the rooms. When the owner opens one that has no film, put back the
+    // film we already have durably (a GitHub release asset named "<CODE>__<id>.mp4").
+    const stateLike = pathname.match(/^\/api\/rooms\/([A-Z0-9]{4,8})\/(state|chat)$/);
+    if (stateLike && req.method === "GET") {
+      let first = await worker.fetch(r, env);
+      if (first.status === 200) {
+        const txt = await first.text();
+        let j = null;
+        try { j = JSON.parse(txt); } catch (e) {}
+        if (j && j.state && !j.state.src) {
+          const me = await worker.fetch(new Request(url.replace(pathname, "/api/me"), { headers }), env);
+          const mj = await me.json().catch(() => ({}));
+          if (mj.role === "owner") {
+            const a = await ghFind(null, stateLike[1]).catch(() => null);
+            if (a && a.id && a.name) {
+              const fid = String(a.name).split("__")[1].replace(/\.mp4$/, "");
+              if (fid) {
+                uploads.set(fid, { code: stateLike[1], size: a.size, ready: true, asset: a.id, at: Date.now() });
+                const st = { src: { url: "/api/file/" + fid, kind: "video" }, t: 0, playing: false };
+                const postUrl = url.replace(pathname, "/api/rooms/" + stateLike[1] + "/state");
+                const post = await worker.fetch(new Request(postUrl, {
+                  method: "POST",
+                  headers: Object.assign({}, headers, { "content-type": "application/json" }),
+                  body: JSON.stringify(st)
+                }), env);
+                if (post.status === 200) {
+                  const again = await worker.fetch(r, env);
+                  if (again.status === 200) {
+                    res.writeHead(200, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });
+                    return pipeline(Readable.fromWeb(again.body), res).catch(() => { try { res.end(); } catch (e) {} });
+                  }
+                }
+              }
+            }
+          }
+        }
+        res.writeHead(200, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });
+        return res.end(txt);
+      }
+      res.writeHead(first.status, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });
+      return pipeline(Readable.fromWeb(first.body), res).catch(() => { try { res.end(); } catch (e) {} });
     }
 
     const resp = await worker.fetch(r, env);
