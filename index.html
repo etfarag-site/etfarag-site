@@ -533,8 +533,18 @@
     if(k === "hls") setStatus("شغّال: بث مباشر (HLS)");
     else if(k === "video") setStatus("شغّال: فيديو");
   }
+  function srcGone(){
+    var u = S.src && S.src.url;
+    if(!u || u.indexOf("/api/file/") !== 0) return;
+    fetch(u, {headers:{"range":"bytes=0-0"}}).then(function(r){
+      if(r.status === 404) setStatus(S.role === "host"
+        ? "الفيلم اتمسح من السيرفر (السيرفر اتعمله ريستارت). اختار الملف تاني من «شغّل +»."
+        : "الفيلم اتمسح من السيرفر. صاحب الغرفة لازم يختار الملف تاني.");
+    }).catch(function(){});
+  }
   function mediaFail(extra){
     if(S.watchdog){ clearTimeout(S.watchdog); S.watchdog = null; }
+    srcGone();
     setStatus(extra || "الملف نزل بس المتصفح مش قادر يشغّله. الفورمات مش مدعوم أو الملف مش فيديو حقيقي.");
   }
   function armWatchdog(){
@@ -760,41 +770,51 @@
   // The film goes up to our own server in 6 MB pieces, so a phone connection that drops
   // mid-way can carry on instead of starting the whole upload again.
   function uploadFile(f){
-    var CH = 8*1024*1024, i = 0, id = null, tries = 0;
+    var CH = 1024*1024, i = 0, id = null, tries = 0, inited = false;
+    var total = f.size || 1;
     setStatus("بنرفع الفيلم… 0%");
-    api("/api/rooms/"+S.code+"/upload/init", {method:"POST", body: JSON.stringify({name:f.name, size:f.size})}).then(function(r){
-      if(r.status !== 200 || !r.body || !r.body.id){
-        setStatus(r.status === 413 ? "الفيلم أكبر من المساحة المتاحة. استخدم لينك بدل الملف." : "الرفع مش شغال دلوقتي. جرّب لينك بدل الملف.");
-        return;
-      }
-      id = r.body.id;
-      if(r.body.chunk) CH = r.body.chunk;
-      step();
-      function step(){
-        if(i*CH >= f.size){ done(); return; }
-        var slice = f.slice(i*CH, Math.min((i+1)*CH, f.size));
-        fetch("/api/rooms/"+S.code+"/upload/"+id+"/part?i="+i, {method:"POST", body: slice, headers:{"content-type":"application/octet-stream"}}).then(function(res){
-          if(!res.ok){ retry(); return; }
-          tries = 0; i++;
-          setStatus("بنرفع الفيلم… " + Math.round(Math.min(1,(i*CH)/f.size)*100) + "%");
-          step();
-        }).catch(retry);
-      }
-      function retry(){
-        tries++;
-        if(tries > 6){ setStatus("الرفع وقف. جرّب تاني أو استخدم لينك."); return; }
-        setStatus("النت قطع… بنحاول تاني (" + tries + ")");
-        setTimeout(step, 1500*tries);
-      }
-      function done(){
-        setStatus("بنجهّز الفيلم…");
-        api("/api/rooms/"+S.code+"/upload/"+id+"/done", {method:"POST", body:"{}"}).then(function(r2){
-          if(r2.status !== 200 || !r2.body || !r2.body.url){ setStatus("الرفع خلص بس التشغيل مش شغال."); return; }
-          playUrl(r2.body.url, false);
-          pushState();
-        });
-      }
-    });
+    function pct(){ return Math.round(Math.min(1, (i*CH)/total)*100); }
+    function start(){
+      api("/api/rooms/"+S.code+"/upload/init", {method:"POST", body: JSON.stringify({name:f.name, size:f.size})}).then(function(r){
+        if(r.status === 413){ setStatus("الفيلم أكبر من المساحة المتاحة (٧٠٠ ميجا). استخدم لينك بدل الملف."); return; }
+        if(r.status === 403){ setStatus("الجلسة خلصت. اعمل تحديث للصفحة وادخل تاني."); return; }
+        if(r.status !== 200 || !r.body || !r.body.id){ wait(); return; }
+        id = r.body.id; inited = true;
+        if(r.body.chunk) CH = r.body.chunk;
+        step();
+      }).catch(wait);
+    }
+    // Never give up on its own: back off, then carry on from the same piece.
+    function wait(){
+      tries++;
+      var d = Math.min(15000, 1000*Math.pow(2, Math.min(tries, 4)));
+      setStatus("النت بطيء… بنكمل من " + pct() + "%");
+      setTimeout(inited ? step : start, d);
+    }
+    function restart(){
+      // The server restarted and lost the half-uploaded film: send it again from the top.
+      i = 0; inited = false;
+      setStatus("السيرفر اتعمله ريستارت… بنرفع الفيلم من الأول");
+      setTimeout(start, 1500);
+    }
+    function step(){
+      if(i*CH >= f.size){ done(); return; }
+      var slice = f.slice(i*CH, Math.min((i+1)*CH, f.size));
+      fetch("/api/rooms/"+S.code+"/upload/"+id+"/part?i="+i, {method:"POST", body: slice, headers:{"content-type":"application/octet-stream"}}).then(function(res){
+        if(res.ok){ tries = 0; i++; setStatus("بنرفع الفيلم… " + pct() + "%"); step(); return; }
+        if(res.status === 404 || res.status === 409 || res.status === 410){ restart(); return; }
+        wait();
+      }).catch(wait);
+    }
+    function done(){
+      setStatus("بنجهّز الفيلم…");
+      api("/api/rooms/"+S.code+"/upload/"+id+"/done", {method:"POST", body:"{}"}).then(function(r2){
+        if(r2.status === 200 && r2.body && r2.body.url){ playUrl(r2.body.url, false); pushState(); return; }
+        if(r2.status === 404 || r2.status === 409){ restart(); return; }
+        setStatus("الرفع خلص بس التشغيل مش شغال. جرّب لينك.");
+      }).catch(function(){ setTimeout(done, 3000); });
+    }
+    start();
   }
 
   $("#btnSend").addEventListener("click", sendChat);

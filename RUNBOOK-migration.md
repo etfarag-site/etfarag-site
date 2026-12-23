@@ -81,3 +81,11 @@ with a manual deploy. Deno Deploy is the fallback host (20 GiB/month egress).
 - Verdict: Drive is not a usable streaming source from server egress. Use a direct .mp4 link
   from a normal host instead.
 - litterbox refuses uploads from this sandbox: HTTP 412 "Invalid uploader" (datacenter block).
+
+## In-room upload of a phone file (build 02795bd, live 2026-12-23)
+- Page: «شغّل +» → «فيلم من تليفوني» → `#fileInput` → `uploadFile()`. Pieces are 8 MB; the server returns the piece size from `/upload/init` (`chunk`) and the page uses it. **Never hardcode a different piece size on either side**: the server places piece i at offset i*8MB, so a 6 MB client produced corrupt films (fixed 02795bd).
+- Routes: `POST /api/rooms/:code/upload/init` (owner only, `{size}` → `{id, chunk}`), `POST .../upload/:id/part?i=N` (raw body), `POST .../upload/:id/done` (409 if `got < size`), `GET /api/file/:id` (owner, or guest of that room; anon 403; Range/206, `fs.createReadStream`, never in RAM).
+- Caps: 700 MB per film, 1.2 GB total (oldest evicted). `DATA_DIR/uploads` on ephemeral disk → a restart or cold sleep wipes uploads.
+- Invite: `inviteFor(code, SESSION_SECRET)`; `join` accepts the stored invite or the derived one and adopts the derived one (fix 02795bd). Anonymous `GET /api/file/:id` returns 404 when the file is gone, 403 when it exists — handy probe after a restart.
+- Verified: 272 MiB up in 24.9 s, sha256 identical; guest 206; other-room guest 403; UI path at 390x844 with a 20 MB file (cloud-browser upload-file caps at 25 MiB, so the large path is scripted).
+- Drive: cooling does not help. After 13 quiet minutes the copy still answered "Quota exceeded" HTML at 1 KB–10 MB ranges (with `confirm=t`).

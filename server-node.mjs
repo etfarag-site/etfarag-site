@@ -113,7 +113,7 @@ const server = http.createServer(async (req, res) => {
 
     // --- room-scoped upload of a phone file (chunked, resumable, streamed from disk) ---
     const UP_DIR = path.join(DATA_DIR, "uploads");
-    const CH = 8 * 1024 * 1024;
+    const CH = 1024 * 1024;
     const MAX_FILE = 700 * 1024 * 1024;      // one film
     const MAX_TOTAL = 1200 * 1024 * 1024;    // all films together
     const upInit = pathname.match(/^\/api\/rooms\/([A-Z0-9]{4,8})\/upload\/init$/);

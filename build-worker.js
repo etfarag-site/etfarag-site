@@ -526,18 +526,23 @@ export default {
     const m = p.match(/^\\/api\\/rooms\\/([A-Z0-9]{4,8})\\/(join|state|chat|react|del)$/);
     if (m) {
       const stub = env.ROOMS_DO.get(env.ROOMS_DO.idFromName(m[1]));
-      if (m[2] === "join") {
+      const bodyText = method === "POST" ? await req.text() : undefined;
+      const roomReq = function () {
+        const target = new URL("https://room/" + m[2] + (url.search || ""));
+        return stub.fetch(new Request(target.toString(), { method: method, headers: req.headers, body: bodyText }));
+      };
+      const initRoom = async function () {
         await stub.fetch(new Request("https://room/init", {
           method: "POST", headers: { "content-type": "application/json" },
           body: JSON.stringify({ code: m[1], invite: await inviteFor(m[1], secret) })
         }));
-      }
-      const target = new URL("https://room/" + m[2] + (url.search || ""));
-      return stub.fetch(new Request(target.toString(), {
-        method: method,
-        headers: req.headers,
-        body: method === "POST" ? await req.text() : undefined
-      }));
+      };
+      if (m[2] === "join") { await initRoom(); return roomReq(); }
+      let resp = await roomReq();
+      // A restart forgets the rooms. The owner's own page must not sit on a dead room:
+      // rebuild it and answer this very request, so the page reconnects by itself.
+      if (resp.status === 404 && ownerOK(s)) { await initRoom(); resp = await roomReq(); }
+      return resp;
     }
 
     return json(404, { error: "not_found" });
