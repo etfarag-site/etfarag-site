@@ -356,7 +356,7 @@ export default {
       // fetching the next chunk as it plays, because the reply still carries the full size.
       const CHUNK = 4 * 1024 * 1024;
       let upRange = rng;
-      const rm = /^bytes=(\d+)-(\d*)$/.exec(rng);
+      const rm = /^bytes=(\\d+)-(\\d*)$/.exec(rng);
       if (!rm) upRange = "bytes=0-" + (CHUNK - 1);
       else if (!rm[2]) { const st = Number(rm[1]); upRange = "bytes=" + st + "-" + (st + CHUNK - 1); }
       const relayBase = String(env.CF_RELAY || "").trim();
