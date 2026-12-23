@@ -300,6 +300,9 @@ export default {
     if (method === "POST" && p === "/api/logout") {
       return json(200, { ok: true }, { "set-cookie": "sid=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0" });
     }
+    if (method === "GET" && p === "/api/relaycheck") {
+      return json(200, { relay: !!String(env.CF_RELAY || "").trim(), secret: !!String(env.RELAY_SECRET || "").trim(), base: String(env.CF_RELAY || "").slice(0, 60) });
+    }
     if (method === "GET" && p === "/api/build") {
       return json(200, { build: BUILD });
     }
