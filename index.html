@@ -857,7 +857,7 @@
     // the same host, so 8 pieces in flight can end up queued behind the poll with none of
     // them finishing. Phones get 4, a desktop gets 8.
     var isPhone = /iPhone|iPad|iPod|Android/i.test(navigator.userAgent) || Math.min(screen.width || 999, screen.height || 999) < 500;
-    var MAXC = isPhone ? 6 : 8;
+    var MAXC = isPhone ? 4 : 8;
     var doneSet = {}, inflight = 0, next = 0, tries = {}, fails = 0, concurrency = MAXC, finished = false;
     S.uploading = true;
     setStatus("بنرفع الفيلم… 0%");
@@ -901,7 +901,7 @@
       fetch("/api/rooms/"+S.code+"/upload/"+id+"/part?i="+i, {method:"POST", body: slice, headers:{"content-type":"application/octet-stream"}, signal: ctl ? ctl.signal : undefined})
         .then(function(res){
           if(timer) clearTimeout(timer);
-          if(res.ok){ fails = 0; doneSet[i] = 1; setStatus("بنرفع الفيلم… " + pct() + "%"); inflight--; pump(); return; }
+          if(res.ok){ fails = 0; doneSet[i] = 1; setStatus("بنرفع الفيلم… " + pct() + "% (" + Math.round(Object.keys(doneSet).length * CH / 1048576) + " من " + Math.round(total / 1048576) + " ميجا)"); inflight--; pump(); return; }
           if(res.status === 404 || res.status === 409 || res.status === 410){ inflight--; restart(); return; }
           inflight--; retry(i);
         })
