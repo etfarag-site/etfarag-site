@@ -376,33 +376,63 @@ export default {
       const relayBase = String(env.CF_RELAY || "").trim();
       const rSecret = String(env.RELAY_SECRET || "").trim();
       const isGoogle = /^https?:\\/\\/(drive|drive\\.usercontent|docs)\\.google\\.com\\//i.test(target);
-      let fetchUrl = target;
+
       if (relayBase && rSecret && isGoogle) {
-        fetchUrl = relayBase + "?u=" + encodeURIComponent(target) + "&s=" + encodeURIComponent(await hmac("relay:" + target, rSecret));
-      }
-      let up;
-      try {
-        up = await fetch(fetchUrl, { redirect: "follow", headers: { range: upRange } });
-        // Google blocks some egress addresses for a busy file and answers with its
-        // "quota exceeded" HTML page. A retry usually leaves through a different address,
-        // so try a few times before giving up on a non-video answer.
-        if (relayBase && rSecret && isGoogle) {
-          for (let attempt = 0; attempt < 9; attempt++) {
-            const ct = String(up.headers.get("content-type") || "").toLowerCase();
-            if (ct.indexOf("text/html") < 0) break;
-            await new Promise(function(r){ setTimeout(r, 120); });
-            const again = await fetch(fetchUrl, { redirect: "follow", headers: { range: upRange } });
-            if (String(again.headers.get("content-type") || "").toLowerCase().indexOf("text/html") < 0) { up = again; break; }
-            up = again;
+        // Google refuses big ranges on a busy file and answers some requests with its
+        // "quota exceeded" page. So fetch the range ourselves in 256 KB pieces through the
+        // signed relay, retrying each piece, and hand the player one contiguous answer.
+        const SUB = 256 * 1024, WIN = 4 * 1024 * 1024;
+        const rm2 = /^bytes=(\\d+)-(\\d*)$/.exec(rng);
+        let start = rm2 ? Number(rm2[1]) : 0;
+        let end = start + WIN - 1;
+        if (rm2 && rm2[2]) end = Math.min(end, Number(rm2[2]));
+        const sig = encodeURIComponent(await hmac("relay:" + target, rSecret));
+        const ru = relayBase + "?u=" + encodeURIComponent(target) + "&s=" + sig;
+        const parts = [];
+        let total = null, pos = start, lastCt = "video/mp4";
+        while (pos <= end) {
+          const subEnd = Math.min(pos + SUB - 1, end);
+          let got = null;
+          for (let a = 0; a < 6 && !got; a++) {
+            try {
+              const rr = await fetch(ru, { headers: { range: "bytes=" + pos + "-" + subEnd } });
+              const ct = String(rr.headers.get("content-type") || "").toLowerCase();
+              if (ct.indexOf("text/html") < 0 && (rr.status === 206 || rr.status === 200)) {
+                const buf = new Uint8Array(await rr.arrayBuffer());
+                if (buf.length) {
+                  got = buf;
+                  lastCt = ct || lastCt;
+                  const crh = rr.headers.get("content-range") || "";
+                  const m2 = crh.split("/");
+                  if (m2.length === 2 && Number(m2[1])) total = Number(m2[1]);
+                }
+              }
+            } catch (e) {}
+            if (!got) await new Promise(function(r){ setTimeout(r, 90); });
           }
+          if (!got) break;
+          parts.push(got);
+          pos += got.length;
+          if (got.length < (subEnd - (pos - got.length) + 1)) break;
         }
-      } catch (e) { return new Response("upstream error", { status: 502 }); }
-      if (!up.ok && up.status !== 206) return new Response("upstream " + up.status, { status: 502 });
-      // Never hand the player an HTML page: Google's quota page would look like a broken
-      // video. A 503 makes the media element retry the range instead.
-      if (String(up.headers.get("content-type") || "").toLowerCase().indexOf("text/html") === 0) {
-        return new Response("upstream busy", { status: 503, headers: { "retry-after": "1", "cache-control": "no-store" } });
+        if (!parts.length) {
+          return new Response("upstream busy", { status: 503, headers: { "retry-after": "1", "cache-control": "no-store" } });
+        }
+        let len = 0;
+        for (const pt of parts) len += pt.length;
+        const merged = new Uint8Array(len);
+        let off = 0;
+        for (const pt of parts) { merged.set(pt, off); off += pt.length; }
+        const hh = new Headers();
+        hh.set("content-type", lastCt);
+        hh.set("content-length", String(len));
+        hh.set("content-range", "bytes " + start + "-" + (start + len - 1) + "/" + (total || "*"));
+        hh.set("accept-ranges", "bytes");
+        hh.set("cache-control", "no-store");
+        hh.set("x-content-type-options", "nosniff");
+        return new Response(merged, { status: 206, headers: hh });
       }
+
       const h = new Headers();
       h.set("content-type", up.headers.get("content-type") || "application/octet-stream");
       for (const k of ["content-length", "content-range", "accept-ranges", "last-modified", "etag"]) {
