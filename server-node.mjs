@@ -23,6 +23,20 @@ function loadVars() {
       if (i > 0) out[line.slice(0, i).trim()] = line.slice(i + 1).trim();
     }
   }
+  // Render "Secret Files" land in /etc/secrets; read ours from there so the GitHub
+  // token never has to sit in the repo or in the env editor.
+  const secDir = process.env.SECRETS_DIR || "/etc/secrets";
+  try {
+    for (const f of fs.readdirSync(secDir)) {
+      if (!/\.(env|txt|vars)$/i.test(f)) continue;
+      for (const line of fs.readFileSync(path.join(secDir, f), "utf8").split("\n")) {
+        const t = line.trim();
+        if (!t || t.startsWith("#")) continue;
+        const i = t.indexOf("=");
+        if (i > 0) out[t.slice(0, i).trim()] = t.slice(i + 1).trim();
+      }
+    }
+  } catch (e) { /* no secret files */ }
   for (const k of ["OWNER_PASSWORD_HASH", "SESSION_SECRET", "DATA_DIR", "PORT", "TURN_KEY_ID", "TURN_KEY_SECRET", "TURN_URL", "TURN_USER", "TURN_PASS", "CF_RELAY", "RELAY_SECRET", "GH_TOKEN", "GH_REPO", "GH_TAG"]) {
     if (process.env[k]) out[k] = process.env[k];
   }
