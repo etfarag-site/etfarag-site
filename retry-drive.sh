@@ -18,6 +18,12 @@ if [ -z "$CODE" ]; then
 fi
 echo "$CODE $INV" > .retryroom
 ID=$(curl -s -b $CK -X POST $B/api/rooms/$CODE/fetch -H 'content-type: application/json' --data "{\"url\":\"$URL\"}" | jq -r .id)
+if [ -z "$ID" ] || [ "$ID" = "null" ]; then
+  # a restart forgets rooms: make a fresh one and try once more in the same attempt
+  R=$(curl -s -b $CK -X POST $B/api/rooms); CODE=$(echo "$R" | jq -r .code); INV=$(echo "$R" | jq -r .invite)
+  echo "$CODE $INV" > .retryroom
+  ID=$(curl -s -b $CK -X POST $B/api/rooms/$CODE/fetch -H 'content-type: application/json' --data "{\"url\":\"$URL\"}" | jq -r .id)
+fi
 if [ -z "$ID" ] || [ "$ID" = "null" ]; then echo "start_failed $CODE $INV" > $OUT; exit 1; fi
 for i in $(seq 1 100); do
   S=$(curl -s -b $CK "$B/api/rooms/$CODE/fetch/$ID")
