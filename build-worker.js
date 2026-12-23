@@ -307,6 +307,35 @@ export default {
       if (!s) return json(200, { role: "anon" });
       return json(200, { role: s.role, code: s.code || null });
     }
+    if (method === "GET" && p === "/api/relay") {
+      // Signed relay used by the Render deployment: Google throttles the Render egress
+      // address for Drive files, but serves Cloudflare's fine. Only signed URLs, so this
+      // is not an open proxy.
+      const tgt = String(url.searchParams.get("u") || "");
+      const sig = String(url.searchParams.get("s") || "");
+      const rsecret = String(env.RELAY_SECRET || "");
+      if (!rsecret || !/^https?:\\/\\//i.test(tgt)) return new Response("forbidden", { status: 403 });
+      if (!safeEq(sig, await hmac("relay:" + tgt, rsecret))) return new Response("forbidden", { status: 403 });
+      const rrng = String(req.headers.get("range") || "").trim();
+      const RCHUNK = 4 * 1024 * 1024;
+      let rUp = rrng;
+      const rrm = /^bytes=(\\d+)-(\\d*)$/.exec(rrng);
+      if (!rrm) rUp = "bytes=0-" + (RCHUNK - 1);
+      else if (!rrm[2]) { const st = Number(rrm[1]); rUp = "bytes=" + st + "-" + (st + RCHUNK - 1); }
+      let rup;
+      try { rup = await fetch(tgt, { redirect: "follow", headers: { range: rUp } }); }
+      catch (e) { return new Response("upstream error", { status: 502 }); }
+      const rh = new Headers();
+      rh.set("content-type", rup.headers.get("content-type") || "application/octet-stream");
+      for (const k of ["content-length", "content-range", "accept-ranges", "last-modified", "etag"]) {
+        const v = rup.headers.get(k);
+        if (v) rh.set(k, v);
+      }
+      if (!rh.get("accept-ranges")) rh.set("accept-ranges", "bytes");
+      rh.set("cache-control", "no-store");
+      return new Response(rup.body, { status: rup.status, headers: rh });
+    }
+
     if (method === "GET" && p === "/api/media") {
       const code = String(url.searchParams.get("c") || "").toUpperCase();
       const target = String(url.searchParams.get("u") || "");
@@ -327,9 +356,16 @@ export default {
       const rm = /^bytes=(\d+)-(\d*)$/.exec(rng);
       if (!rm) upRange = "bytes=0-" + (CHUNK - 1);
       else if (!rm[2]) { const st = Number(rm[1]); upRange = "bytes=" + st + "-" + (st + CHUNK - 1); }
+      const relayBase = String(env.CF_RELAY || "").trim();
+      const rSecret = String(env.RELAY_SECRET || "").trim();
+      const isGoogle = /^https?:\\/\\/(drive|drive\\.usercontent|docs)\\.google\\.com\\//i.test(target);
+      let fetchUrl = target;
+      if (relayBase && rSecret && isGoogle) {
+        fetchUrl = relayBase + "?u=" + encodeURIComponent(target) + "&s=" + encodeURIComponent(await hmac("relay:" + target, rSecret));
+      }
       let up;
       try {
-        up = await fetch(target, { redirect: "follow", headers: { range: upRange } });
+        up = await fetch(fetchUrl, { redirect: "follow", headers: { range: upRange } });
       } catch (e) { return new Response("upstream error", { status: 502 }); }
       if (!up.ok && up.status !== 206) return new Response("upstream " + up.status, { status: 502 });
       const h = new Headers();

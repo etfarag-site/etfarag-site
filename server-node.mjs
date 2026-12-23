@@ -22,7 +22,7 @@ function loadVars() {
       if (i > 0) out[line.slice(0, i).trim()] = line.slice(i + 1).trim();
     }
   }
-  for (const k of ["OWNER_PASSWORD_HASH", "SESSION_SECRET", "DATA_DIR", "PORT", "TURN_KEY_ID", "TURN_KEY_SECRET", "TURN_URL", "TURN_USER", "TURN_PASS"]) {
+  for (const k of ["OWNER_PASSWORD_HASH", "SESSION_SECRET", "DATA_DIR", "PORT", "TURN_KEY_ID", "TURN_KEY_SECRET", "TURN_URL", "TURN_USER", "TURN_PASS", "CF_RELAY", "RELAY_SECRET"]) {
     if (process.env[k]) out[k] = process.env[k];
   }
   return out;
@@ -79,6 +79,7 @@ const env = {
   OWNER_PASSWORD_HASH: VARS.OWNER_PASSWORD_HASH || "",
   TURN_KEY_ID: VARS.TURN_KEY_ID, TURN_KEY_SECRET: VARS.TURN_KEY_SECRET,
   TURN_URL: VARS.TURN_URL, TURN_USER: VARS.TURN_USER, TURN_PASS: VARS.TURN_PASS,
+  CF_RELAY: VARS.CF_RELAY, RELAY_SECRET: VARS.RELAY_SECRET,
   ROOMS_DO: {
     idFromName: (name) => String(name),
     get: (name) => new Stub(holderFor(String(name))),
