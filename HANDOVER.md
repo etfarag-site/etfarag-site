@@ -75,6 +75,14 @@ Every film the site stores has a stable public link of its own. No login, no roo
 - Per-piece timing is logged: `piece <id> i=<n> bytes=<n> ms=<n>`.
 - Measured: 40 MB in three out-of-order 16 MB pieces assembles byte-identical locally; `done` in 9 ms; server egress 12.4 MB/s.
 
+## «المحفوظات» and the host-upload path (added 2026-12-24 02:30 Cairo, commits 9273b4d / f6865c2)
+
+- `GET /api/films` (owner only) lists every film in the private store: `{id, room, name, size, at, path, url}`. Names come from `films.json` in the media repo, written by `ghFilmMetaSet()` when a durable copy lands; films uploaded before that have no name and the page shows «فيلم N».
+- `POST /api/rooms/<code>/use-film {fid}` puts a film he already has into a room, so «شغّله» opens it without uploading again.
+- `GET /api/invite/<code>` (owner only) returns the room's derived invite. A room opened from «المحفوظات» arrives by code alone, so without this the «دعوة» button handed out a broken link.
+- The host-upload path: `hostUpload()` in `index.html` posts the film to filebin, then the existing `/fetch` route copies it into our store. **filebin refuses this server**: its file URL answers `200 text/html` (its bin page) to Render while the same URL serves the bytes to other networks. `GET /api/probe?u=<url>` exists so the page can test that leg with a one-kilobyte sentinel first; if the probe fails the in-page upload runs immediately and nothing is wasted. Turn the host path into a real win only through a relay (the Cloudflare Worker at `etfarag.amiremad121200.workers.dev` is the obvious one: Egypt blocks Cloudflare for browsers, not for server-to-server calls).
+- Measured: filebin upload from a phone-sized browser ≈4.2 MB/s; one connection to our own endpoint 2.03 MB/s; our server egress 12.4 MB/s.
+
 ## Still open
 
 - **The link route is now ours and reliable for films the site stores** (see the public film link section). What is still not reliable is fetching *someone else's* link: his wortrans links arrive dead or damaged (tokens 255/257 chars), one-download links die when anything opens them, and most free hosts are behind Cloudflare (unreachable in Egypt) or need an account. A Drive link is refused by Google's per-file quota page.
