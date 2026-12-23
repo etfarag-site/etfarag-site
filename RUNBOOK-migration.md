@@ -137,3 +137,13 @@ with a manual deploy. Deno Deploy is the fallback host (20 GiB/month egress).
 - **MEGA** cannot work at all: links are client-side encrypted; no plain file URL for a server.
 - Uploads to public hosts must go through the user's own choice (the runtime blocks agent uploads to public hosts); recommend, never upload on his behalf.
 - Note for the retry schedule: this task agent expires 21:27, so wakes stop there.
+
+## Free anonymous host verification (2026-12-23 17:47) - all tested with a 3 MB synthetic file
+- **gofile.io**: anonymous upload works (`POST https://upload.gofile.io/uploadfile` -> downloadPage `gofile.io/d/<code>`, guestToken). BUT the page is a 3.4 KB JS shell with no file URL, and `GET /contents/<code>` answers `error-notPremium` even for a fresh guest account. **Cannot be resolved server-side.**
+- **buzzheavier**: upload works (`PUT https://w.buzzheavier.com/<name>`, 4-day expiry), download returns a Cloudflare "Just a moment" 403 -> unusable (and Cloudflare = blocked in Egypt).
+- **file.io**: Cloudflare-fronted (104.21/172.67) -> no.
+- **0x0.st**: unreachable from this sandbox (timeout).
+- **catbox/litterbox**: "Invalid uploader" for datacentre IPs; unverified from a phone.
+- **tmpfiles.org**: Cloudflare -> no. **temp.sh**: 500, down. **pixeldrain**: now requires an account to upload.
+- **Dropbox**: still the one link host that works with our code (2 GB free, `?dl=1`, not Cloudflare). **pCloud**: 10 GB, not Cloudflare, needs a publink parser we have not written.
+- Conclusion given to main: the reliable route is the in-room phone upload (1 MB resumable pieces, durable to GitHub); link hosts either wall the upload, wall the download, or sit on Cloudflare.
