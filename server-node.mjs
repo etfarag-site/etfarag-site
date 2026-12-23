@@ -288,7 +288,9 @@ const server = http.createServer(async (req, res) => {
       if (!/^https?:\/\//i.test(link)) return jsonOut(res, 400, { error: "bad_url" });
       if (NOT_ALLOWED.test(link)) return jsonOut(res, 400, { error: "not_allowed" });
       const id = Math.random().toString(36).slice(2, 12);
-      const job = { code: startFetch[1], state: "starting", got: 0, total: 0, error: null, at: Date.now() };
+      let linkHost = "";
+      try { linkHost = new URL(link).hostname.replace(/^www\./, ""); } catch (e) {}
+      const job = { code: startFetch[1], state: "starting", got: 0, total: 0, error: null, at: Date.now(), host: linkHost, detail: "" };
       FETCH_JOBS.set(id, job);
       (async () => {
         let target = link;
@@ -312,7 +314,12 @@ const server = http.createServer(async (req, res) => {
           });
         } catch (e) { job.state = "error"; job.error = "unreachable"; return; }
         const ct = String(r.headers.get("content-type") || "").toLowerCase();
-        if (!r.ok || !r.body || ct.indexOf("text/html") >= 0) { job.state = "error"; job.error = "source_refused"; return; }
+        if (!r.ok || !r.body || ct.indexOf("text/html") >= 0) {
+          job.state = "error"; job.error = "source_refused";
+          job.detail = "status " + r.status + ", " + (ct || "no content-type");
+          console.log("fetch refused:", linkHost, job.detail);
+          return;
+        }
         const len = Number(r.headers.get("content-length") || 0);
         if (len && len > MAX_FILE) { job.state = "error"; job.error = "too_big"; return; }
         job.total = len; job.state = "downloading";
@@ -351,7 +358,7 @@ const server = http.createServer(async (req, res) => {
       if (mj.role !== "owner") return jsonOut(res, 403, { error: "host_only" });
       const job = FETCH_JOBS.get(pollFetch[2]);
       if (!job || job.code !== pollFetch[1]) return jsonOut(res, 404, { error: "no_job" });
-      return jsonOut(res, 200, { state: job.state, got: job.got, total: job.total, error: job.error, size: job.size || 0, url: "/api/file/" + pollFetch[2] });
+      return jsonOut(res, 200, { state: job.state, got: job.got, total: job.total, error: job.error, size: job.size || 0, host: job.host || "", detail: job.detail || "", url: "/api/file/" + pollFetch[2] });
     }
 
     // --- room-scoped upload of a phone file (chunked, resumable, streamed from disk) ---
