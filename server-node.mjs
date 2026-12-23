@@ -35,6 +35,7 @@ const PORT = Number(VARS.PORT || 8080);
 fs.mkdirSync(DATA_DIR, { recursive: true });
 const SNAP = path.join(DATA_DIR, "rooms.json");
 const rooms = new Map(); // code -> { data, instance }
+const uploads = new Map(); // id -> { code, path, size, got, ready, at }
 try {
   const saved = JSON.parse(fs.readFileSync(SNAP, "utf8"));
   for (const [code, data] of Object.entries(saved.rooms || {})) rooms.set(code, { data });
@@ -53,6 +54,12 @@ function snapshot() {
   } catch (e) { console.error("snapshot failed", e.message); }
 }
 setInterval(snapshot, 5000).unref();
+
+function jsonOut(res, code, obj) {
+  const b = Buffer.from(JSON.stringify(obj));
+  res.writeHead(code, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", "content-length": b.length });
+  res.end(b);
+}
 
 /* ---------- Durable Object shim ---------- */
 class MemStorage {
@@ -102,9 +109,83 @@ const server = http.createServer(async (req, res) => {
     const r = new Request(url, init);
     try { Object.defineProperty(r, "cf", { value: { country: String(req.headers["cf-ipcountry"] || "") }, enumerable: true }); } catch (e) {}
 
+    const pathname = new URL(url).pathname;
+
+    // --- room-scoped upload of a phone file (chunked, resumable, streamed from disk) ---
+    const UP_DIR = path.join(DATA_DIR, "uploads");
+    const MAX_FILE = 700 * 1024 * 1024;      // one film
+    const MAX_TOTAL = 1200 * 1024 * 1024;    // all films together
+    const upInit = pathname.match(/^\/api\/rooms\/([A-Z0-9]{4,8})\/upload\/init$/);
+    if (upInit && req.method === "POST") {
+      const me = await worker.fetch(new Request(url.replace(pathname, "/api/me"), { headers }), env);
+      const mj = await me.json().catch(() => ({}));
+      if (mj.role !== "owner") return jsonOut(res, 403, { error: "host_only" });
+      const size = Number(JSON.parse(body ? body.toString("utf8") : "{}").size) || 0;
+      if (!size || size > MAX_FILE) return jsonOut(res, 413, { error: "too_big", max: MAX_FILE });
+      let total = 0;
+      for (const u of uploads.values()) total += u.size;
+      if (total + size > MAX_TOTAL) {
+        const oldest = [...uploads.entries()].sort((a, b) => a[1].at - b[1].at)[0];
+        if (oldest) { try { fs.unlinkSync(oldest[1].path); } catch (e) {} uploads.delete(oldest[0]); total -= oldest[1].size; }
+      }
+      fs.mkdirSync(UP_DIR, { recursive: true });
+      const id = Math.random().toString(36).slice(2, 12);
+      const file = path.join(UP_DIR, id + ".bin");
+      fs.writeFileSync(file, Buffer.alloc(0));
+      uploads.set(id, { code: upInit[1], path: file, size, got: 0, at: Date.now() });
+      return jsonOut(res, 200, { id });
+    }
+    const upPart = pathname.match(/^\/api\/rooms\/([A-Z0-9]{4,8})\/upload\/([a-z0-9]+)\/part$/);
+    if (upPart && req.method === "POST") {
+      const rec = uploads.get(upPart[2]);
+      if (!rec || rec.code !== upPart[1]) return jsonOut(res, 404, { error: "no_upload" });
+      const idx = Number(new URL(url).searchParams.get("i") || 0);
+      const CH = 8 * 1024 * 1024;
+      const buf = body || Buffer.alloc(0);
+      const fd = fs.openSync(rec.path, "r+");
+      try { fs.writeSync(fd, buf, 0, buf.length, idx * CH); } finally { fs.closeSync(fd); }
+      rec.got = Math.max(rec.got, idx * CH + buf.length);
+      rec.at = Date.now();
+      return jsonOut(res, 200, { ok: true, got: rec.got });
+    }
+    const upDone = pathname.match(/^\/api\/rooms\/([A-Z0-9]{4,8})\/upload\/([a-z0-9]+)\/done$/);
+    if (upDone && req.method === "POST") {
+      const rec = uploads.get(upDone[2]);
+      if (!rec || rec.code !== upDone[1]) return jsonOut(res, 404, { error: "no_upload" });
+      if (rec.got < rec.size) return jsonOut(res, 409, { error: "incomplete", got: rec.got, size: rec.size });
+      rec.ready = true;
+      return jsonOut(res, 200, { url: "/api/file/" + upDone[2], size: rec.size });
+    }
+    const fileGet = pathname.match(/^\/api\/file\/([a-z0-9]+)$/);
+    if (fileGet && (req.method === "GET" || req.method === "HEAD")) {
+      const rec = uploads.get(fileGet[1]);
+      if (!rec || !rec.ready) return jsonOut(res, 404, { error: "no_file" });
+      const me = await worker.fetch(new Request(url.replace(pathname, "/api/me"), { headers }), env);
+      const mj = await me.json().catch(() => ({}));
+      const member = mj.role === "owner" || (mj.role === "guest" && String(mj.code || "").toUpperCase() === rec.code);
+      if (!member) return jsonOut(res, 403, { error: "not_invited" });
+      const total = rec.size;
+      let start = 0, end = total - 1;
+      const rg = String(req.headers.range || "");
+      const mm = /^bytes=(\d+)-(\d*)$/.exec(rg.trim());
+      if (mm) { start = Number(mm[1]); if (mm[2]) end = Math.min(Number(mm[2]), total - 1); }
+      if (start >= total) { res.writeHead(416, { "content-range": "bytes */" + total }); return res.end(); }
+      const len = end - start + 1;
+      res.writeHead(mm ? 206 : 200, {
+        "content-type": "video/mp4",
+        "content-length": String(len),
+        "accept-ranges": "bytes",
+        "content-range": "bytes " + start + "-" + end + "/" + total,
+        "cache-control": "no-store",
+      });
+      if (req.method === "HEAD") return res.end();
+      const stream = fs.createReadStream(rec.path, { start, end });
+      stream.on("error", () => { try { res.end(); } catch (e) {} });
+      return stream.pipe(res);
+    }
+
     // Serve the two browser libraries from this host instead of public CDNs:
     // some networks (Egyptian ISPs among them) cannot reach the CDNs at all.
-    const pathname = new URL(url).pathname;
     const VENDOR = {
       "/vendor/hls.min.js": { file: "vendor/hls.min.js", type: "application/javascript; charset=utf-8" },
       "/vendor/peerjs.min.js": { file: "vendor/peerjs.min.js", type: "application/javascript; charset=utf-8" },
