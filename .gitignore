@@ -6,3 +6,4 @@ worker.js
 worker.mjs
 *.mp4
 *.webm
+.render-env

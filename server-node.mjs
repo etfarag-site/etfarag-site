@@ -101,7 +101,32 @@ const server = http.createServer(async (req, res) => {
     const r = new Request(url, init);
     try { Object.defineProperty(r, "cf", { value: { country: String(req.headers["cf-ipcountry"] || "") }, enumerable: true }); } catch (e) {}
 
+    // Serve the two browser libraries from this host instead of public CDNs:
+    // some networks (Egyptian ISPs among them) cannot reach the CDNs at all.
+    const pathname = new URL(url).pathname;
+    const VENDOR = {
+      "/vendor/hls.min.js": { file: "vendor/hls.min.js", type: "application/javascript; charset=utf-8" },
+      "/vendor/peerjs.min.js": { file: "vendor/peerjs.min.js", type: "application/javascript; charset=utf-8" },
+    };
+    if (VENDOR[pathname]) {
+      const v = VENDOR[pathname];
+      const data = fs.readFileSync(path.join(HERE, v.file));
+      res.writeHead(200, { "content-type": v.type, "content-length": data.length, "cache-control": "public, max-age=31536000, immutable" });
+      return res.end(req.method === "HEAD" ? undefined : data);
+    }
+
     const resp = await worker.fetch(r, env);
+
+    if (pathname === "/" && resp.status === 200 && req.method === "GET") {
+      let page = await resp.text();
+      page = page
+        .split("https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js").join("/vendor/peerjs.min.js")
+        .split("https://cdn.jsdelivr.net/npm/hls.js@1.5.20/dist/hls.min.js").join("/vendor/hls.min.js");
+      const h = new Headers(resp.headers);
+      h.set("content-length", String(Buffer.byteLength(page)));
+      res.writeHead(resp.status, Object.fromEntries(h));
+      return res.end(page);
+    }
 
     const outHeaders = {};
     for (const [k, v] of resp.headers) if (k.toLowerCase() !== "set-cookie") outHeaders[k] = v;

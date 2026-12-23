@@ -31,6 +31,12 @@ async function hmac(body, secret) {
   const key = await crypto.subtle.importKey("raw", enc.encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
   return b64url(await crypto.subtle.sign("HMAC", key, enc.encode(body)));
 }
+async function inviteFor(code, secret) {
+  // The invite is derived from the room code and the server secret, so a guest's
+  // link keeps working even if the server restarted and lost its rooms.
+  const mac = await hmac("invite:" + String(code || "").toUpperCase(), secret);
+  return mac.slice(0, 22);
+}
 async function sign(payload, secret) {
   const body = b64url(enc.encode(JSON.stringify(payload)));
   return body + "." + await hmac(body, secret);
@@ -373,7 +379,7 @@ export default {
     if (method === "POST" && p === "/api/rooms") {
       if (!ownerOK(s)) return json(403, { error: "owner_only" });
       const code = code5();
-      const invite = b64url(crypto.getRandomValues(new Uint8Array(16)));
+      const invite = await inviteFor(code, secret);
       const stub = env.ROOMS_DO.get(env.ROOMS_DO.idFromName(code));
       await stub.fetch(new Request("https://room/init", {
         method: "POST", headers: { "content-type": "application/json" },
@@ -398,6 +404,12 @@ export default {
     const m = p.match(/^\\/api\\/rooms\\/([A-Z0-9]{4,8})\\/(join|state|chat|react|del)$/);
     if (m) {
       const stub = env.ROOMS_DO.get(env.ROOMS_DO.idFromName(m[1]));
+      if (m[2] === "join") {
+        await stub.fetch(new Request("https://room/init", {
+          method: "POST", headers: { "content-type": "application/json" },
+          body: JSON.stringify({ code: m[1], invite: await inviteFor(m[1], secret) })
+        }));
+      }
       const target = new URL("https://room/" + m[2] + (url.search || ""));
       return stub.fetch(new Request(target.toString(), {
         method: method,

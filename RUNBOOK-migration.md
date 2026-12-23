@@ -1,0 +1,60 @@
+# Moving the site off Cloudflare (Egypt reachability) - runbook
+
+Why: Egyptian ISPs block Cloudflare ranges and whole host domains (netlify.app on
+plain Amazon IPs is blocked too). The site runs on workers.dev, so a guest in Egypt
+gets a blank page. The portable Node build is ready and verified locally.
+
+## State (as of the last attempt)
+- Portable build: `server-node.mjs` runs the same worker code; 20/20 live checks pass
+  locally, media proxy answers Range with 206, invite links survive a restart.
+- Vendor libs self-hosted at /vendor/*.js (hls.js, PeerJS) - no public CDN in the path.
+- Deploy scripts ready: `push-github.sh`, `deploy-render.sh`, `Dockerfile`, `render.yaml`.
+- Secrets for the new host: `.render-env` (OWNER_PASSWORD_HASH for the CURRENT site
+  password, and a fresh SESSION_SECRET). Verified: the real site password logs in.
+- Vault: "GitHub (Amir site deploy)" holds the GitHub password + username.
+
+## Attempt 1 (failed on timing only)
+GitHub signup worked on browser config-c: form filled, submitted, GitHub sent an
+8-digit launch code to amiremad121200@gmail.com, code never arrived before the lease
+idled out (30 min). Nothing was created.
+
+## Fast path for attempt 2 - do it in ONE lease, ~3 minutes to the code
+1. `tools cloud_browser_scheduler acquire --config config-c --url https://github.com/signup`
+2. Click "Reject" on the cookie banner.
+3. `find`/read-page for the three fields; fill:
+   - Email: amiremad121200@gmail.com
+   - Username: etfarag-site
+   - Password: `tools vault fill --kind login --name "GitHub (Amir site deploy)" --key password --field-ref <ref>`
+4. Click "Create account". If it shows "Sorry, something went wrong." / "You can't
+   perform that action at this time.", click it once more - the second click went through
+   last time and landed on /account_verifications.
+5. IMMEDIATELY message main: 8-digit code from GitHub to his Gmail, spam folder too.
+   Do not do anything else while waiting.
+6. Enter the code in the 8 boxes (or type it if one field), Continue.
+7. Create the repo + token:
+   - repo: github.com/new -> name `etfarag-site`, Private, no README
+   - token: Settings -> Developer settings -> Personal access tokens (classic) ->
+     Generate new token, scope `repo`, 30 days; copy it once, save with `tools vault create`
+     as "GitHub token (site deploy)" (user-provided, sites github.com)
+8. `GH_TOKEN=... GH_USER=etfarag-site bash push-github.sh` (repo private, branch main)
+9. Render: sign up with GitHub (no second email/code). Then Account Settings -> API Keys.
+10. `RENDER_API_KEY=... REPO_URL=https://github.com/etfarag-site/etfarag-site SESSION_SECRET=... OWNER_PASSWORD_HASH=... bash deploy-render.sh`
+    (region frankfurt, plan free, build: cp index.html public/index.html && node build-worker.js && cp worker.js worker.mjs,
+     start: node server-node.mjs)
+11. Verify: `SITE_PW=<current> bash live-test.sh https://<service>.onrender.com` must be 20/20;
+    then phone-size checks in the browser as host and guest (autoplay muted, chat, reactions,
+    counter, theme, Drive proxy with Range, sync gap).
+12. Keep-alive: deploy /workspace/warm with the real URL in TARGET and cron `*/10 4-23 * * *`
+    (07:00-02:00 Cairo) so it sleeps only in the small hours; 750 free instance-hours fits.
+
+## If GitHub refuses again
+GitLab (gitlab.com) or Codeberg as the repo, then Render's "public Git repository URL"
+with a manual deploy. Deno Deploy is the fallback host (20 GiB/month egress).
+
+## What cannot carry over
+- Rooms live in process memory instead of Durable Objects: a restart or a Render
+  spin-down loses chat and the current film, but invite links keep working because the
+  invite is derived from the room code + SESSION_SECRET.
+- Free Render service sleeps after 15 quiet minutes; the cron ping prevents it in the
+  hours people watch.
+- Cloudflare TURN / phone-file relay was already dropped (not free).
