@@ -115,6 +115,17 @@ Every film the site stores has a stable public link of its own. No login, no roo
 - A guest sees a small «صفحة صاحب الموقع» link under the chat in the room (`#ownerLink`, guest only) that goes to `/owner`.
 - Verified live: fresh browser at `/owner` showed the login screen; the correct password landed on the home screen and a room created from there worked; a browser holding a guest session opened the invite link as a guest, showed the link, and tapping it went to the login screen instead of the room; a wrong password was refused; the invite link still opened the room afterwards.
 
+## The owner was being logged out mid-session (fixed 2026-12-24 09:40 Cairo, commits 1fe69e4 and fdd8344)
+
+Reported as "playing a film from «المحفوظات» restarts the site and kicks me back to the start". Two real causes, both fixed:
+
+1. **The owner token lasted 10 minutes.** `mintOwnerCookie()` in `server-node.mjs` signed `exp: Date.now() + 10 * 60 * 1000` while the cookie's own Max-Age said 12 hours (and the Worker's `/api/login` in `build-worker.js` signed 12 hours). On Render the local path is the one that answers a login whenever `pw.txt` exists in the media repo, so every owner login died after ten minutes: any reload after that (opening a film, or the page reloading itself when a new build appears) landed on the password screen. Now 12 hours, matching the cookie and the Worker.
+2. **Opening a saved film reloaded the page and lost the room.** `playSavedFilm()` set `location.hash` and called `location.reload()`; and the `/owner` door added earlier ignored the hash on load, so a reload of `/owner#h=<CODE>` showed the home screen instead of the room. Now the film opens the room in place (`enterRoom(code, "host", null)`, no reload), and the `/owner` boot honours the hash and rewrites the path to `/` when the session is the owner's.
+
+Verified live at 390x844 as the owner: log in at `/owner` → «المحفوظات» → «شغّله» landed in room XQMRY with the film playing (`readyState 4`, duration 100 s, «شغّال: فيديو») and no page reload (a JS marker set before the tap survived); reloading `/owner#h=XQMRY` came back into the same room as host with the film still playing.
+
+Rooms do not survive a deploy (they live in memory, and the DO storage shim is per-process); films do (they live in the private store, and «المحفوظات» lists them after a restart).
+
 ## Still open
 
 - **The link route is now ours and reliable for films the site stores** (see the public film link section). What is still not reliable is fetching *someone else's* link: his wortrans links arrive dead or damaged (tokens 255/257 chars), one-download links die when anything opens them, and most free hosts are behind Cloudflare (unreachable in Egypt) or need an account. A Drive link is refused by Google's per-file quota page.
