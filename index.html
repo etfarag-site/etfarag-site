@@ -618,7 +618,20 @@
       S.retries = (S.retries || 0) + 1;
       if(S.retries <= 4){
         setStatus("بنجهّز الفيلم… بنحاول تاني (" + S.retries + ")");
-        setTimeout(function(){ if(S.src && S.src.url) loadVideo(S.src.url); }, 1200 * S.retries);
+        var back = 0;
+        try{ back = video.currentTime || 0; }catch(e){}
+        setTimeout(function(){
+          if(!S.src || !S.src.url) return;
+          loadVideo(S.src.url);
+          if(back > 1){
+            var once = function(){
+              video.removeEventListener("loadedmetadata", once);
+              try{ video.currentTime = back; }catch(e){}
+              video.play().catch(function(){});
+            };
+            video.addEventListener("loadedmetadata", once);
+          }
+        }, 1200 * S.retries);
         return;
       }
     }
@@ -746,6 +759,14 @@
     });
   }
 
+  function sameSrc(a, b){
+    if(!a || !b) return false;
+    return String(a.kind || "") === String(b.kind || "")
+      && String(a.url || "") === String(b.url || "")
+      && String(a.id || "") === String(b.id || "")
+      && !!a.drive === !!b.drive
+      && !!a.proxy === !!b.proxy;
+  }
   function pushState(){
     if(S.role!=="host" || S.applying || !S.code) return;
     S.lastPush = Date.now();
@@ -774,8 +795,8 @@
         if(S.role==="guest"){
           var age = (b.now && b.state.updatedAt) ? Math.max(0, b.now - b.state.updatedAt) : 0;
           var k = b.state.src && b.state.src.kind;
-          var sameSrc = !!(S.src && b.state.src && JSON.stringify(S.src)===JSON.stringify(b.state.src));
-          if(k === "yt" || k === "stream" || !sameSrc){
+          var same = sameSrc(S.src, b.state.src);
+          if(k === "yt" || k === "stream" || !same){
             S.remote = { t: b.state.t, at: Date.now() - age, playing: !!b.state.playing };
             applyRemote(b.state);
           } else if(b.state.playing && ready() && !video.paused){
@@ -791,7 +812,7 @@
   function applyRemote(st){
     if(!st) return;
     S.applying = true;
-    var needLoad = st.src && (!S.src || JSON.stringify(S.src)!==JSON.stringify(st.src));
+    var needLoad = st.src && !sameSrc(S.src, st.src);
     if(needLoad){
       if(st.src.kind==="yt") playYouTube(st.src.id);
       else if(st.src.kind==="hls") playHls(st.src.url);
