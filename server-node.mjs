@@ -537,12 +537,17 @@ const server = http.createServer(async (req, res) => {
         return res.end(JSON.stringify({ ok: true, role: "owner" }));
       }
     }
+    // /owner is the owner's own door: the same page, served so the page never auto-joins a
+    // room as a guest. A guest session left in his browser can then never lock him out.
+    // Only the routing changes here; the password check is untouched.
+    const ownerEntry = (earlyPath === "/owner" || earlyPath === "/owner/") && (req.method === "GET" || req.method === "HEAD");
+    const reqUrl = ownerEntry ? url.replace(earlyPath, "/") : url;
     const init = { method: req.method, headers, redirect: "manual" };
     if (req.method !== "GET" && req.method !== "HEAD" && body) init.body = body;
-    const r = new Request(url, init);
+    const r = new Request(reqUrl, init);
     try { Object.defineProperty(r, "cf", { value: { country: String(req.headers["cf-ipcountry"] || "") }, enumerable: true }); } catch (e) {}
 
-    const pathname = new URL(url).pathname;
+    const pathname = new URL(reqUrl).pathname;
 
     // --- fetch a film from a link on the server, then store it like an upload ---
     const startFetch = pathname.match(/^\/api\/rooms\/([A-Z0-9]{4,8})\/fetch$/);

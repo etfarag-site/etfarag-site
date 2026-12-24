@@ -173,6 +173,7 @@
       <div class="row">
         <button class="btn primary" id="btnCreate">اعمل غرفة جديدة</button>
         <button class="btn ghost" id="btnJoinOpen">عندي لينك دعوة</button>
+        <button class="btn ghost" id="btnFilmsHome">المحفوظات</button>
       </div>
       <div id="joinBox" class="hidden" style="margin-top:14px">
         <input class="field" id="codeInput" placeholder="الصق لينك الدعوة هنا" style="font-size:14px">
@@ -192,6 +193,8 @@
         <button class="chip livechip" id="liveChip" type="button"><span class="dot"></span><span id="liveCount">1</span>&nbsp;متصل</button>
         <button class="chip livechip hidden" id="btnOpenAdd" type="button">شغّل +</button>
         <button class="btn ghost small" id="btnCopyLink" title="انسخ لينك الدعوة">دعوة</button>
+        <button class="btn ghost small hidden" id="btnFilmLink" title="لينك الفيلم">لينك الفيلم</button>
+        <button class="btn ghost small hidden" id="btnFilms" title="الفيلم المحفوظة">المحفوظات</button>
       </div>
     </div>
 
@@ -205,6 +208,10 @@
       <div class="statusrow">
         <div class="status" id="status"></div>
       </div>
+    </div>
+
+    <div class="card lovecard hidden" id="loveCard">
+      <button class="btn lovebtn" id="btnLove" type="button"><span>دوسي هنا يا سرسورتي</span><span class="lh">&#9829;</span></button>
     </div>
 
     <div class="card chatcard">
@@ -222,6 +229,7 @@
         <button class="btn primary" id="btnSend">ابعت</button>
       </div>
     </div>
+    <a class="ownerlink hidden" id="ownerLink" href="/owner">صفحة صاحب الموقع</a>
   </section>
 
   <div class="foot">نسخة تجريبية</div>
@@ -254,6 +262,35 @@
     <div id="peopleList" class="peopleList"></div>
   </div>
 </div>
+  <div id="filmsBackdrop" class="backdrop hidden"></div>
+  <div id="filmsSheet" class="sheet hidden">
+    <div class="sheetHead">
+      <strong style="font-size:15px">المحفوظات</strong>
+      <button class="btn ghost small" id="btnCloseFilms" type="button">قفل</button>
+    </div>
+    <p class="hint">كل فيلم رفعته محفوظ عندنا. دوس «شغّله» يفتح في أوضة جديدة، أو «لينك» تاخد اللينك بتاعه.</p>
+    <div id="filmsList" class="filmsList"></div>
+  </div>
+
+  <div id="linkBackdrop" class="backdrop hidden"></div>
+  <div id="linkSheet" class="sheet hidden">
+    <div class="sheetHead">
+      <strong style="font-size:15px">لينك الفيلم</strong>
+      <button class="btn ghost small" id="btnCloseLink" type="button">قفل</button>
+    </div>
+    <p class="hint">اللينك ده بيفتح الفيلم عند أي حد تبعتهوله، من غير حساب ومن غير ما يعمل حاجة.</p>
+    <input class="field" id="filmLinkInput" readonly style="font-size:13px;direction:ltr;text-align:left">
+    <div class="row" style="margin-top:10px">
+      <button class="btn primary" id="btnCopyFilmLink" type="button">انسخ اللينك</button>
+      <button class="btn ghost" id="btnSendFilmLink" type="button">ابعته واتساب</button>
+    </div>
+  </div>
+
+  <div id="loveFx" class="lovefx hidden">
+    <div class="loveMsg" id="loveMsg"></div>
+    <button class="loveClose" id="loveClose" type="button">قفل</button>
+  </div>
+
 <div class="toast" id="toast"></div>
 
 <script src="https://www.youtube.com/iframe_api"></script>
@@ -263,6 +300,38 @@
   "use strict";
   var $ = function(s){ return document.querySelector(s); };
   var HOST_PREFIX = "watc7-";
+  (function(){
+    var st = document.createElement("style");
+    st.textContent = ".filmsList{display:flex;flex-direction:column;gap:10px;max-height:62vh;overflow:auto}"
+      + ".filmRow{border:1px solid rgba(255,255,255,.12);border-radius:14px;padding:10px 12px}"
+      + ".filmRow .fn{font-size:14px;font-weight:600;margin-bottom:2px;word-break:break-word}"
+      + ".filmRow .fm{font-size:11.5px;opacity:.6;margin-bottom:8px}"
+      + ".filmRow .fa{display:flex;gap:8px}"
+      + ".filmRow .fa .btn{padding:9px 14px;font-size:13px}";
+    document.head.appendChild(st);
+  })();
+
+  // «دوسي هنا يا سرسورتي»: a guest-only button that puts a message on the screen with
+  // flying hearts, confetti and stars for four seconds, then takes it away.
+  (function(){
+    var st = document.createElement("style");
+    st.textContent =
+      ".lovecard{padding:9px;margin:0 0 10px}"
+      + ".lovebtn{padding:12px 14px;font-size:15px;gap:9px;background:linear-gradient(145deg,rgba(255,255,255,.13),rgba(255,255,255,.035));border:1px solid rgba(255,255,255,.30);color:var(--txt)}"
+      + ".lovebtn .lh{color:#ff5c8a;font-size:17px;line-height:1}"
+      + ".lovefx{position:fixed;inset:0;z-index:95;pointer-events:auto;overflow:hidden;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:24px;background:radial-gradient(circle at 50% 50%,rgba(0,0,0,.45),rgba(0,0,0,.72) 78%);opacity:1;transition:opacity .3s ease}"
+      + ".lovefx.out{opacity:0}"
+      + ".loveMsg{position:relative;z-index:2;max-width:86vw;max-height:64vh;overflow:auto;-webkit-overflow-scrolling:touch;padding:18px 20px;border-radius:22px;font-size:22px;font-weight:700;line-height:1.6;text-align:center;white-space:pre-line;color:#fff;background:rgba(0,0,0,.74);border:1px solid rgba(255,255,255,.30);box-shadow:0 14px 44px rgba(0,0,0,.55);word-break:break-word;animation:loveMsgIn .5s cubic-bezier(.2,1.35,.45,1) both}"
+      + "@keyframes loveMsgIn{0%{opacity:0;transform:scale(.72)}100%{opacity:1;transform:scale(1)}}"
+      + ".loveP{position:absolute;pointer-events:none;will-change:transform,opacity}"
+      + "@keyframes loveUp{0%{transform:translate3d(0,0,0) rotate(0deg);opacity:0}12%{opacity:1}80%{opacity:1}100%{transform:translate3d(var(--dx,0px),-112vh,0) rotate(var(--rot,25deg));opacity:0}}"
+      + "@keyframes loveFall{0%{transform:translate3d(0,0,0) rotate(0deg);opacity:0}12%{opacity:1}80%{opacity:1}100%{transform:translate3d(var(--dx,0px),112vh,0) rotate(var(--rot,540deg));opacity:0}}"
+      + "@keyframes loveTwinkle{0%,100%{opacity:.15;transform:scale(.65)}50%{opacity:1;transform:scale(1.2)}}"
+      + ".loveClose{position:relative;z-index:3;width:auto;min-width:130px;padding:12px 26px;font-size:14.5px;border-radius:14px;background:rgba(255,255,255,.16);border:1px solid rgba(255,255,255,.34);color:#fff;font-family:inherit;font-weight:700;cursor:pointer}"
+      + ".loveClose:active{transform:scale(.97)}"
+      + ".ownerlink{display:block;flex:0 0 auto;text-align:center;font-size:11.5px;color:var(--foot);text-decoration:none;padding:7px 0 9px}";
+    document.head.appendChild(st);
+  })();
   var PEER_OPTS = { debug:1, config:{ iceServers:[
     {urls:"stun:stun.l.google.com:19302"},
     {urls:"stun:stun1.l.google.com:19302"},
@@ -285,7 +354,7 @@
   var video = $("#player"), ytHost = $("#ytHost");
 
   function toast(t){ var el=$("#toast"); el.textContent=t; el.classList.add("show"); clearTimeout(el._t); el._t=setTimeout(function(){el.classList.remove("show");},2400); }
-  function setStatus(t){ statusEl.textContent = t || ""; }
+  function setStatus(t){ statusEl.textContent = t || ""; refreshFilmLink(); }
   document.addEventListener("focusin", function(e){
     if(e.target && (e.target.id === "chatInput" || e.target.id === "srcInput" || e.target.id === "codeInput")){
       setTimeout(function(){
@@ -584,13 +653,53 @@
     S.retries = 0;
     loadVideo(viaProxy ? ("/api/media?c=" + encodeURIComponent(S.code || "") + "&u=" + encodeURIComponent(u)) : u);
   }
+  // Which host is this, in Arabic, and why did it refuse? A Drive quota page, a dead
+  // one-download link and a Cloudflare wall are three different problems for him.
+  function hostName(h){
+    h = String(h || "").toLowerCase();
+    if(!h) return "المصدر";
+    if(h.indexOf("drive.google") >= 0 || h.indexOf("googleusercontent") >= 0) return "جوجل درايف";
+    if(h.indexOf("dropbox") >= 0) return "دروبوكس";
+    if(h.indexOf("pixeldrain") >= 0) return "بيكسل درين";
+    if(h.indexOf("wortrans") >= 0) return "ورت رانس";
+    if(h.indexOf("1drv") >= 0 || h.indexOf("onedrive") >= 0) return "ون درايف";
+    if(h.indexOf("mediafire") >= 0) return "ميديافاير";
+    if(h.indexOf("mega.") >= 0) return "ميجا";
+    return h.replace(/^www\./, "");
+  }
+  function fetchErrorText(d){
+    var host = hostName(d.host);
+    if(d.error === "too_big") return "الفيلم أكبر من ٧٠٠ ميجا. استخدم ملف أصغر.";
+    if(d.error === "not_allowed") return "اللينك ده مش مسموح.";
+    if(d.error === "unreachable") return "مش قادر أوصل لـ" + host + ". اتأكد إن اللينك مفتوح لأي حد (مش خاص).";
+    if(d.error === "download_failed") return "التنزيل من " + host + " قطع في النص. جرّب تاني.";
+    if(d.error === "empty") return host + " رجّع ملف فاضي. جرّب لينك تاني.";
+    if(d.error === "source_refused"){
+      var why;
+      var r = d.reason || "";
+      if(r === "quota") why = "اللينك ده وصل لحد التنزيلات المسموح بيها";
+      else if(r === "not_found") why = "الملف مش موجود أو اللينك اتغيّر";
+      else if(r === "expired") why = "اللينك انتهت صلاحيته";
+      else if(r === "blocked") why = "الموقع بيرفض التنزيل من سيرفر (محتاج تسجيل دخول)";
+      else if(r === "cloudflare") why = "الموقع واقف ورا حماية كلاودفلير، ومش بيتفتح من مصر";
+      else if(r === "busy") why = "الموقع مشغول دلوقتي (طلبات كتير)";
+      else if(r === "host_down") why = "الموقع نفسه واقع";
+      else why = "رجّع صفحة ويب بدل الفيلم، مش ملف فيديو";
+      var hint = (r === "quota" && host === "جوجل درايف")
+        ? " نزّل الفيلم على تليفونك وارفعه من «شغّل +» مرة واحدة، وبعدها ابعت لينك الفيلم من جوه الأوضة."
+        : " جرّب لينك تاني، أو ارفع الفيلم من تليفونك من «شغّل +».";
+      return host + " رفض تنزيل الفيلم: " + why + "." + hint;
+    }
+    return "التنزيل من " + host + " مش شغال. جرّب تاني.";
+  }
   // Paste a link and the server fetches the film itself, then stores it like an upload.
   // Same progress, same durability, nothing for him to do but wait.
-  function fetchFilm(link){
+  function fetchFilm(link, onFail){
     setStatus("بينزّل الفيلم… 0%");
     api("/api/rooms/"+S.code+"/fetch", {method:"POST", body: JSON.stringify({url: link})}).then(function(r){
       if(r.status !== 200 || !r.body || !r.body.id){
         setStatus(r.status === 400 ? "اللينك ده مش مسموح. الصق لينك ملف فيديو بتاعك." : "مش قادر أبدأ التنزيل. جرّب تاني.");
+        if(onFail) onFail();
         return;
       }
       var id = r.body.id, ticks = 0;
@@ -607,15 +716,8 @@
               return;
             }
             if(d.state === "error"){
-              var m = {
-                too_big: "الفيلم أكبر من ٧٠٠ ميجا. استخدم ملف أصغر.",
-                source_refused: "المصدر رفض التنزيل" + (d.host ? " (" + d.host + (d.detail ? " · " + d.detail : "") + ")" : "") + ". اللينك مش متاح أو خلص عدد التنزيلات. جرّب لينك تاني.",
-                unreachable: "مش قادر أوصل للّينك. اتأكد إنه شغال.",
-                not_allowed: "اللينك ده مش مسموح.",
-                download_failed: "التنزيل قطع في النص. جرّب تاني.",
-                empty: "اللينك رجّع ملف فاضي."
-              };
-              setStatus(m[d.error] || "التنزيل مش شغال. جرّب تاني.");
+              setStatus(fetchErrorText(d));
+              if(onFail) onFail();
               return;
             }
             var pct = d.total ? Math.min(99, Math.round(d.got*100/d.total)) : 0;
@@ -755,9 +857,19 @@
     S.userUnmuted = false;
     screens("room"); brandUp(); $("#roomCode").textContent = code;
     $("#hostTools").classList.toggle("hidden", role!=="host");
+    var lc = document.getElementById("loveCard");
+    if(lc) lc.classList.toggle("hidden", role!=="guest");
+    var ol = document.getElementById("ownerLink");
+    if(ol) ol.classList.toggle("hidden", role!=="guest");
     var oa = document.getElementById("btnOpenAdd");
     if(oa) oa.classList.toggle("hidden", role!=="host");
     if(role==="host") history.replaceState(null,"","#h="+code);
+    // A room opened by code (from «المحفوظات») has no invite in the page yet; the invite is
+    // derived from the room code, so ask the server for it or the «دعوة» button hands out a
+    // broken link.
+    if(role==="host" && !S.invite){
+      api("/api/invite/"+code).then(function(r){ if(r.status===200 && r.body && r.body.invite) S.invite = r.body.invite; }).catch(function(){});
+    }
     else setStatus("وصلت. مستني صاحب الغرفة يشغّل حاجة.");
     loadIce().then(function(){ startP2P(); }); poll(); startPresence();
   }
@@ -817,6 +929,10 @@
     var u = $("#srcInput").value.trim(); if(!u) return;
     var m = u.match(/(?:youtube\.com\/(?:watch\?v=|embed\/|shorts\/|live\/)|youtu\.be\/)([A-Za-z0-9_-]{11})/);
     if(m){ closeAdd(); playYouTube(m[1]); setTimeout(pushState, 800); return; }
+    // One of our own film links: play it as it is, the film is already stored.
+    if(u.indexOf(location.origin + "/s/") === 0 || u.indexOf(location.origin + "/v/") === 0){
+      closeAdd(); playUrl(u.replace("/s/", "/v/"), false); pushState(); return;
+    }
     // Every link now goes to the server: it fetches the film itself, keeps it, and both
     // sides play the stored copy. YouTube is the one exception (played as an embed).
     closeAdd(); fetchFilm(u); return;
@@ -859,16 +975,67 @@
     uploadFile(f);
   });
 
-  // The film goes up to our own server in 6 MB pieces, so a phone connection that drops
-  // mid-way can carry on instead of starting the whole upload again.
+  // The film goes up to our own server in pieces (the size comes from the server), so a
+  // phone connection that drops mid-way can carry on instead of starting again.
+  // The phone talks to the host directly, which is faster than routing every piece through
+  // our small server. The host's link is only a way in: our server copies the film into our
+  // own store at once, so the room and the film's share link survive the host deleting it.
+  var HOST = "https://filebin.net/";
+  function hostUpload(f, onPct){
+    return new Promise(function(resolve, reject){
+      var bin = "etf" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+      var name = encodeURIComponent((f.name || "film.mp4").replace(/[^A-Za-z0-9._-]/g, "_"));
+      var fileUrl = HOST + bin + "/" + name;
+      fetch(HOST + bin, {mode: "cors"}).then(function(){
+        // A one-kilobyte sentinel first: our server has to be able to read the file back
+        // from the host, or the film would go up for nothing.
+        return fetch(fileUrl.replace(name, "probe.bin"), {method: "POST", mode: "cors", headers: {"content-type": "text/plain"}, body: new Blob(["probe"])});
+      }).then(function(){
+        return api("/api/probe?u=" + encodeURIComponent(fileUrl.replace(name, "probe.bin")));
+      }).then(function(pr){
+        if(!pr || pr.status !== 200 || !pr.body || !pr.body.ok) throw new Error("host not readable by our server");
+        var xhr = new XMLHttpRequest();
+        xhr.open("POST", fileUrl, true);
+        // text/plain is a CORS-safelisted content type: the upload goes without a preflight,
+        // and filebin does not care what the header says (it stores the bytes as they come).
+        xhr.setRequestHeader("content-type", "text/plain");
+        xhr.upload.onprogress = function(e){ if(e.lengthComputable && onPct) onPct(e.loaded / e.total); };
+        xhr.onload = function(){
+          if(xhr.status >= 200 && xhr.status < 300) resolve(fileUrl);
+          else reject(new Error("host " + xhr.status));
+        };
+        xhr.onerror = function(){ reject(new Error("host network")); };
+        xhr.onabort = function(){ reject(new Error("host abort")); };
+        xhr.send(f);
+      }).catch(reject);
+    });
+  }
   function uploadFile(f){
+    setStatus("بنرفع الفيلم… 0%");
+    S.uploading = true;
+    var fellBack = false;
+    function fallback(){
+      if(fellBack) return;
+      fellBack = true;
+      S.uploading = false;
+      uploadInPage(f);
+    }
+    hostUpload(f, function(p){ setStatus("بنرفع الفيلم… " + Math.round(p * 100) + "%"); }).then(function(url){
+      if(fellBack) return;
+      setStatus("الرفع خلص، بنحفظ نسخة عندنا…");
+      S.uploading = false;
+      // The server downloads it, stores it, and the room plays it. If that leg fails, the
+      // in-page upload still gets his film in.
+      fetchFilm(url, fallback);
+    }).catch(fallback);
+  }
+  function uploadInPage(f){
     var CH = 1024*1024, id = null, total = f.size || 1, lock = null;
     var parts = Math.max(1, Math.ceil(total / CH));
-    // A phone browser only allows about six connections to one host, and the room polls on
-    // the same host, so 8 pieces in flight can end up queued behind the poll with none of
-    // them finishing. Phones get 4, a desktop gets 8.
+    // A phone browser allows about six connections to one host and the room poll stands down
+    // while a film is going up, so a phone gets all six: more streams is what uses the uplink.
     var isPhone = /iPhone|iPad|iPod|Android/i.test(navigator.userAgent) || Math.min(screen.width || 999, screen.height || 999) < 500;
-    var MAXC = isPhone ? 4 : 8;
+    var MAXC = isPhone ? 6 : 8;
     var doneSet = {}, inflight = 0, next = 0, tries = {}, fails = 0, concurrency = MAXC, finished = false;
     S.uploading = true;
     setStatus("بنرفع الفيلم… 0%");
@@ -973,6 +1140,177 @@
   $("#btnSend").addEventListener("click", sendChat);
   $("#replyCancel").addEventListener("click", function(){ S.replyTo = null; showReplyBar(); });
   chatInput.addEventListener("keydown", function(e){ if(e.key==="Enter") sendChat(); });
+  // «المحفوظات»: every film we keep, listed for him. The list is the private store, so it
+  // survives restarts; each row can open the film in a fresh room or hand over its link.
+  function filmSize(n){
+    n = Number(n) || 0;
+    if(n >= 1024*1024*1024) return (n/1073741824).toFixed(1) + " جيجا";
+    return Math.max(1, Math.round(n/1048576)) + " ميجا";
+  }
+  function filmDate(iso){
+    try{
+      var d = new Date(iso);
+      return d.toLocaleDateString("ar-EG", {day:"numeric", month:"long"}) + " · " + d.toLocaleTimeString("ar-EG", {hour:"2-digit", minute:"2-digit"});
+    }catch(e){ return ""; }
+  }
+  function renderFilms(films){
+    var box = document.getElementById("filmsList");
+    if(!box) return;
+    box.innerHTML = "";
+    if(!films.length){ box.innerHTML = '<p class="hint">مفيش أفلام محفوظة لسه. ارفع فيلم من جوه أوضة.</p>'; return; }
+    films.forEach(function(f, i){
+      var row = document.createElement("div");
+      row.className = "filmRow";
+      var name = document.createElement("div");
+      name.className = "fn";
+      name.textContent = f.name || ("فيلم " + (i + 1));
+      var meta = document.createElement("div");
+      meta.className = "fm";
+      meta.textContent = filmSize(f.size) + " · " + filmDate(f.at);
+      var acts = document.createElement("div");
+      acts.className = "fa";
+      var play = document.createElement("button");
+      play.className = "btn primary";
+      play.textContent = "شغّله";
+      play.addEventListener("click", function(){ playSavedFilm(f.id, play); });
+      var link = document.createElement("button");
+      link.className = "btn ghost";
+      link.textContent = "لينك";
+      link.addEventListener("click", function(){ showFilmLinkUrl(f.url); });
+      var del = document.createElement("button");
+      del.className = "btn ghost";
+      del.textContent = "احذف";
+      del.style.opacity = ".8";
+      del.addEventListener("click", function(){ deleteSavedFilm(f, del, link, play); });
+      acts.appendChild(play);
+      acts.appendChild(link);
+      acts.appendChild(del);
+      row.appendChild(name);
+      row.appendChild(meta);
+      row.appendChild(acts);
+      box.appendChild(row);
+    });
+  }
+  // Deleting a film is his call and it cannot be undone, so the button asks twice: the first
+  // tap only arms it, the second one deletes.
+  function deleteSavedFilm(f, btn, linkBtn, playBtn){
+    if(!btn.dataset.armed){
+      btn.dataset.armed = "1";
+      btn.textContent = "متأكد؟";
+      btn.style.background = "#b3261e";
+      btn.style.color = "#fff";
+      setTimeout(function(){
+        if(btn.dataset.armed){ delete btn.dataset.armed; btn.textContent = "احذف"; btn.style.background = ""; btn.style.color = ""; }
+      }, 4000);
+      return;
+    }
+    delete btn.dataset.armed;
+    btn.textContent = "بيحذف…";
+    btn.disabled = true;
+    api("/api/films/" + f.id + "/delete", {method:"POST", body:"{}"}).then(function(r){
+      if(r.status !== 200){ btn.disabled = false; btn.textContent = "احذف"; btn.style.background = ""; btn.style.color = ""; toast("مش قادر أحذف الفيلم. جرّب تاني."); return; }
+      toast("الفيلم اتحذف");
+      openFilms();
+    }).catch(function(){ btn.disabled = false; btn.textContent = "احذف"; toast("مش قادر أحذف الفيلم. جرّب تاني."); });
+  }
+  function openFilms(){
+    var sh = document.getElementById("filmsSheet"), bk = document.getElementById("filmsBackdrop");
+    if(sh) sh.classList.remove("hidden");
+    if(bk) bk.classList.remove("hidden");
+    var box = document.getElementById("filmsList");
+    if(box) box.innerHTML = '<p class="hint">بجيب الأفلام…</p>';
+    api("/api/films").then(function(r){
+      var d = (r && r.body) || {};
+      if(r.status !== 200 || !d.films){ if(box) box.innerHTML = '<p class="hint">مش قادر أجيب الأفلام دلوقتي. جرّب تاني.</p>'; return; }
+      renderFilms(d.films);
+    }).catch(function(){ if(box) box.innerHTML = '<p class="hint">مش قادر أجيب الأفلام دلوقتي. جرّب تاني.</p>'; });
+  }
+  function closeFilms(){
+    var sh = document.getElementById("filmsSheet"), bk = document.getElementById("filmsBackdrop");
+    if(sh) sh.classList.add("hidden");
+    if(bk) bk.classList.add("hidden");
+  }
+  // A saved film opens in a room of its own: the room is how the two of them watch together,
+  // and it gets the film without uploading anything again.
+  function playSavedFilm(fid, btn){
+    if(btn){ btn.disabled = true; btn.textContent = "بيفتح…"; }
+    api("/api/rooms", {method:"POST", body:"{}"}).then(function(r){
+      var d = (r && r.body) || {};
+      if(r.status !== 201 || !d.code){ if(btn){ btn.disabled = false; btn.textContent = "شغّله"; } toast("مش قادر أفتح أوضة. جرّب تاني."); return; }
+      api("/api/rooms/" + d.code + "/use-film", {method:"POST", body: JSON.stringify({fid: fid})}).then(function(r2){
+        if(r2.status !== 200){ if(btn){ btn.disabled = false; btn.textContent = "شغّله"; } toast("مش قادر أشغّل الفيلم. جرّب تاني."); return; }
+        closeFilms();
+        location.hash = "#h=" + d.code;
+        location.reload();
+      });
+    }).catch(function(){ if(btn){ btn.disabled = false; btn.textContent = "شغّله"; } toast("مش قادر أفتح أوضة. جرّب تاني."); });
+  }
+  // A film the site stores has a public link of its own (/s/<token>). The room only asks the
+  // server for it: the same film always gets the same link, and it keeps working after a
+  // restart because the film itself lives in the store.
+  function filmId(){
+    var u = (S.src && S.src.url) || "";
+    var m = /^\/api\/file\/([a-z0-9]+)$/.exec(u);
+    return m ? m[1] : null;
+  }
+  function refreshFilmLink(){
+    var b = document.getElementById("btnFilmLink");
+    if(!b) return;
+    if(S.role === "host" && filmId()) b.classList.remove("hidden");
+    else b.classList.add("hidden");
+    var fb = document.getElementById("btnFilms");
+    if(fb){ if(S.role === "host") fb.classList.remove("hidden"); else fb.classList.add("hidden"); }
+  }
+  function closeLinkSheet(){
+    var sh = document.getElementById("linkSheet"), bk = document.getElementById("linkBackdrop");
+    if(sh) sh.classList.add("hidden");
+    if(bk) bk.classList.add("hidden");
+  }
+  function showFilmLinkUrl(url){
+    if(!url){ toast("مفيش لينك للفيلم ده"); return; }
+    S.filmLink = url;
+    var inp = document.getElementById("filmLinkInput");
+    if(inp) inp.value = url;
+    var sh = document.getElementById("linkSheet"), bk = document.getElementById("linkBackdrop");
+    if(sh) sh.classList.remove("hidden");
+    if(bk) bk.classList.remove("hidden");
+    if(inp) setTimeout(function(){ try{ inp.focus(); }catch(e){} }, 150);
+  }
+  function showFilmLink(){
+    var fid = filmId();
+    if(!fid){ toast("مفيش فيلم محفوظ في الغرفة"); return; }
+    api("/api/share/"+fid).then(function(r){
+      var d = (r && r.body) || {};
+      if(r.status !== 200 || !d.url){ toast("مش قادر أطلع لينك الفيلم دلوقتي. جرّب تاني."); return; }
+      showFilmLinkUrl(d.url);
+    }).catch(function(){ toast("مش قادر أطلع لينك الفيلم دلوقتي. جرّب تاني."); });
+  }
+  function copyFilmLink(){
+    var v = S.filmLink || "";
+    if(!v) return;
+    var inp = document.getElementById("filmLinkInput");
+    function ok(){ toast("اللينك اتنسخ"); }
+    function fallback(){
+      try{ if(inp){ inp.focus(); inp.select(); inp.setSelectionRange(0, 9999); } }catch(e){}
+      var done = false;
+      try{ done = document.execCommand("copy"); }catch(e){ done = false; }
+      if(done) ok(); else toast("اللينك متحدد — دوس مطوّل وانسخ");
+    }
+    if(navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(v).then(ok, fallback);
+    else fallback();
+  }
+  $("#btnFilmLink").addEventListener("click", showFilmLink);
+  $("#btnCopyFilmLink").addEventListener("click", copyFilmLink);
+  $("#btnSendFilmLink").addEventListener("click", function(){
+    if(!S.filmLink) return;
+    window.location.href = "https://wa.me/?text=" + encodeURIComponent(S.filmLink);
+  });
+  $("#btnCloseLink").addEventListener("click", closeLinkSheet);
+  document.addEventListener("click", function(e){
+    if(e.target && e.target.id === "btnFilms") openFilms();
+    if(e.target && e.target.id === "btnFilmsHome") openFilms();
+    if(e.target && (e.target.id === "btnCloseFilms" || e.target.id === "filmsBackdrop")) closeFilms();
+  });
   $("#btnCopyLink").addEventListener("click", function(){
     var link = location.origin + location.pathname + "#r=" + S.code + "&i=" + S.invite;
     if(navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(link).then(function(){toast("اتنسخ");}, function(){toast(link);});
@@ -1021,10 +1359,96 @@
     S.lastT = t; S.lastWall = w;
   }, 1000);
 
+  // «دوسي هنا يا سرسورتي»: the message he leaves for her. Change these lines and nothing else.
+  var LOVE_TEXT = [
+    "يا سرسورتي،",
+    "مش عارف أبدأ منين، بس من يوم ما دخلتي حياتي والدنيا بقت أحلى.",
+    "انتي مش بس اللي بحبها، انتي البيت اللي برتاح فيه بعد أي يوم تعب.",
+    "ضحكتك بتغير يومي كله، وصوتك بيريّحني أكتر من أي حاجة.",
+    "وبحب فيكي حتى الحاجات اللي بتعصبني، لأنها بتبقى منك.",
+    "وعد مني إني أفضل جنبك، أفرح لفرحك وأزعل لزعلك، وأكون سندك زي ما انتي سندي.",
+    "بحبك يا سرسورتي، وبشكر ربنا كل يوم إنك في حياتي 😍😍😍"
+  ].join("\n");
+  var LOVE_COLORS = ["#ff5c8a","#ff2e63","#ff9ecd","#b06ab3","#4dabf7","#3ddad7","#ffd166","#ff922b","#51cf66"];
+  function loveRand(a, b){ return a + Math.random() * (b - a); }
+  function loveColor(){ return LOVE_COLORS[Math.floor(Math.random() * LOVE_COLORS.length)]; }
+  function loveParticle(fx, kind){
+    var n = document.createElement("div");
+    n.className = "loveP";
+    var dur, delay, s = "";
+    if(kind === "confetti"){
+      s += "top:-8vh;left:" + loveRand(2, 96).toFixed(1) + "%;width:" + loveRand(5, 9).toFixed(0) + "px;height:" + loveRand(9, 16).toFixed(0) + "px;background:" + loveColor() + ";border-radius:" + (Math.random() < .35 ? "50%" : "2px") + ";";
+      n.style.setProperty("--dx", loveRand(-90, 90).toFixed(0) + "px");
+      n.style.setProperty("--rot", loveRand(300, 900).toFixed(0) + "deg");
+      dur = loveRand(2.6, 4.2); delay = -loveRand(0, dur);
+      n.style.animation = "loveFall " + dur.toFixed(2) + "s linear " + delay.toFixed(2) + "s infinite";
+    } else if(kind === "star"){
+      n.textContent = Math.random() < .5 ? "\u2605" : "\u2726";
+      s += "bottom:-8vh;left:" + loveRand(2, 96).toFixed(1) + "%;font-size:" + loveRand(9, 17).toFixed(0) + "px;color:" + loveColor() + ";";
+      n.style.setProperty("--dx", loveRand(-50, 50).toFixed(0) + "px");
+      n.style.setProperty("--rot", loveRand(-180, 180).toFixed(0) + "deg");
+      dur = loveRand(2.2, 3.8); delay = -loveRand(0, dur);
+      n.style.animation = "loveUp " + dur.toFixed(2) + "s linear " + delay.toFixed(2) + "s infinite";
+    } else if(kind === "twinkle"){
+      n.textContent = "\u2726";
+      s += "top:" + loveRand(8, 88).toFixed(1) + "%;left:" + loveRand(3, 94).toFixed(1) + "%;font-size:" + loveRand(10, 18).toFixed(0) + "px;color:" + loveColor() + ";";
+      dur = loveRand(0.7, 1.5);
+      n.style.animation = "loveTwinkle " + dur.toFixed(2) + "s ease-in-out " + (-loveRand(0, dur)).toFixed(2) + "s infinite";
+    } else {
+      n.textContent = Math.random() < .5 ? "\u2665" : "\u2764";
+      s += "bottom:-8vh;left:" + loveRand(2, 96).toFixed(1) + "%;font-size:" + loveRand(16, 30).toFixed(0) + "px;color:" + loveColor() + ";";
+      n.style.setProperty("--dx", loveRand(-70, 70).toFixed(0) + "px");
+      n.style.setProperty("--rot", loveRand(-40, 40).toFixed(0) + "deg");
+      dur = loveRand(2.4, 3.9); delay = -loveRand(0, dur);
+      n.style.animation = "loveUp " + dur.toFixed(2) + "s linear " + delay.toFixed(2) + "s infinite";
+    }
+    n.style.cssText += s;
+    fx.appendChild(n);
+  }
+
+  function loveClear(fx){
+    Array.prototype.slice.call(fx.querySelectorAll(".loveP")).forEach(function(n){ if(n.parentNode) n.parentNode.removeChild(n); });
+  }
+  function lovePlay(text){
+    var fx = document.getElementById("loveFx"), msg = document.getElementById("loveMsg");
+    if(!fx || !msg) return;
+    loveClear(fx);
+    msg.textContent = text;
+    var len = text.length;
+    msg.style.fontSize = (len > 420 ? 14.5 : len > 260 ? 16 : len > 140 ? 18 : 22) + "px";
+    fx.classList.remove("hidden", "out");
+    msg.style.animation = "none";
+    void msg.offsetWidth;
+    msg.style.animation = "";
+    var i;
+    for(i = 0; i < 24; i++) loveParticle(fx, "heart");
+    for(i = 0; i < 34; i++) loveParticle(fx, "confetti");
+    for(i = 0; i < 16; i++) loveParticle(fx, "star");
+    for(i = 0; i < 10; i++) loveParticle(fx, "twinkle");
+    // The hearts, confetti and stars keep looping for as long as the card is up; «قفل»
+    // removes them all.
+  }
+  function loveClose(){
+    var fx = document.getElementById("loveFx"), msg = document.getElementById("loveMsg");
+    if(!fx) return;
+    fx.classList.add("hidden");
+    loveClear(fx);
+    if(msg) msg.textContent = "";
+  }
+  $("#btnLove").addEventListener("click", function(){ lovePlay(LOVE_TEXT); });
+  $("#loveClose").addEventListener("click", loveClose);
+  // Arriving through /owner (or ?owner=1) always shows the owner's password screen, even when
+  // this browser still holds a guest session from an invite link.
+  var OWNER_ENTRY = /^\/owner\/?$/.test(location.pathname) || /[?&]owner=1(&|$)/.test(location.search);
   var mh = (location.hash||"").match(/h=([A-Za-z0-9]{4,8})/);
   var mr = (location.hash||"").match(/#r=([A-Za-z0-9]{4,8})&i=([A-Za-z0-9_-]+)/);
   api("/api/me").then(function(r){
     var role = r.body && r.body.role;
+    if(OWNER_ENTRY){
+      if(role === "owner"){ screens("home"); brandUp(); }
+      else { screens("login"); }
+      return;
+    }
     if(mr){
       var code = mr[1].toUpperCase(), inv = mr[2];
       api("/api/rooms/"+code+"/join", {method:"POST", body:JSON.stringify({invite:inv})}).then(function(j){
@@ -1141,6 +1565,7 @@
     if(e.target && (e.target.id === "btnCloseAdd" || e.target.id === "addBackdrop")) closeAdd();
     if(e.target && (e.target.id === "liveChip" || (e.target.parentNode && e.target.parentNode.id === "liveChip"))) openPeople();
     if(e.target && (e.target.id === "btnClosePeople" || e.target.id === "peopleBackdrop")) closePeople();
+    if(e.target && e.target.id === "linkBackdrop") closeLinkSheet();
   });
   document.addEventListener("visibilitychange", function(){ if(!document.hidden) pingPresence(); });
   window.addEventListener("pagehide", function(){
