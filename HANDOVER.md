@@ -96,15 +96,15 @@ Every film the site stores has a stable public link of its own. No login, no roo
 - The page is therefore gated: it puts a 1 KB sentinel on the host, asks `GET /api/probe?u=<url>` (which itself tries direct then relay and reports `{ok, status, type, via, relay}`), and only sends the film if that read works. Today it never does, so the in-page upload runs and nothing is wasted.
 - Do not re-enable the host path without a host that serves a plain file to a server. gofile's API now needs Premium for contents; pixeldrain needs an account; the rest are Cloudflare.
 
-## «دوسي هنا يا سرسورتي» — the guest's message with hearts (added 2026-12-24 02:55 Cairo, commit f42053f, build 1798069874697)
+## «دوسي هنا يا سرسورتي» — her button, his message (added 2026-12-24 03:10 Cairo, commit 664ffd6, build after 1798069874697)
 
 - Guest only: a button under the player on the room screen (`#btnLove` inside `#loveCard`), shown when `role === "guest"` (toggled in `enterRoom`). The host never sees it, and it is not on the login or home screens.
-- Tapping it opens the sheet `#loveSheet` (textarea `#loveInput`, 4 rows, maxlength 700) with «ابعت» (`#btnLoveSend`). Enter writes a new line; it does not send.
-- Sending puts the text in `#loveMsg` inside the full-screen overlay `#loveFx`, with 30 hearts, 44 confetti pieces, 22 small stars and 14 twinkling stars. They are plain DOM elements animated by three keyframes (`loveUp`, `loveFall`, `loveTwinkle`); no library, no canvas.
-- `white-space:pre-line` keeps the line breaks he types, and the font steps 22 → 18 → 16 → 14.5 px by message length so a long message still fits a phone screen.
-- Timing: 0.5 s pop-in, then the message fully visible for 4 s, then a 0.5 s fade; the overlay and every particle are removed at 5 s. The two timers are cleared on each send, so a second message re-arms it.
-- Everything is client-side: nothing is sent to the server, the host does not see the message, and the room state and the chat are untouched.
-- Verified on the live build as a real guest (fresh browser, no cookies, 390x844): the button is on the guest page and absent for the host; a 7-line message rendered with the hearts, confetti and stars; the overlay was gone 5 s later (`loveFx hidden`, 0 particles); a second send re-armed it (110 particles).
+- There is no writing panel and no input box anywhere. The message is stored in the page: `var LOVE_TEXT = [...]` in `index.html` (one array of lines, joined with newlines). Change those lines and nothing else to change the message.
+- One tap plays it at once: the text appears in `#loveMsg` inside the full-screen overlay `#loveFx`, with 30 hearts, 44 confetti pieces, 22 small stars and 14 twinkling stars. Plain DOM elements animated by three keyframes (`loveUp`, `loveFall`, `loveTwinkle`); no library, no canvas.
+- `white-space:pre-line` keeps the line breaks, and the font steps 22 → 18 → 16 → 14.5 px by message length so the whole message fits a phone screen.
+- Timing: 0.5 s pop-in, then the message fully visible for 4 s, then a 0.5 s fade; the overlay and every particle are removed at 5 s. The two timers are cleared on each tap, so a second tap plays it again from the start.
+- Nothing goes to the server: no endpoint, no room state, no chat message. A tap is local to that guest's screen.
+- Verified on the live build as a real guest (fresh browser, no cookies, 390x844, room ABA54): one tap showed the 7-line message with 110 particles; the overlay was `lovefx hidden` with 0 particles 5.7 s later; a second tap played it again (110 particles). The host's own room page shows no button.
 
 ## Still open
 
