@@ -126,6 +126,16 @@ Verified live at 390x844 as the owner: log in at `/owner` → «المحفوظا
 
 Rooms do not survive a deploy (they live in memory, and the DO storage shim is per-process); films do (they live in the private store, and «المحفوظات» lists them after a restart).
 
+## Guest fixes: the invite, «المحفوظات», and a film from it playing for her (2026-12-24 09:58 Cairo, commit dd5e690)
+
+Three things he hit, all fixed and verified with two real browsers at 390x844:
+
+1. **The invite link opened the owner's door.** `#btnCopyLink` built the link from `location.origin + location.pathname`, so a link copied while the page was on `/owner` became `/owner#r=<CODE>&i=<INV>` and the guest landed on the password screen. It now always builds `location.origin + "/#r=…&i=…"`, and it asks the server for the invite first when the room was opened by code. On top of that, the boot code checks the invite hash **before** the `/owner` entry, so any URL carrying `#r=…&i=…` resolves to guest mode whatever path it has.
+2. **«المحفوظات» is the owner's only.** `/api/films`, `/api/films/<id>/delete`, `/api/invite/<code>` and `/api/rooms/<code>/use-film` all answer 403 to a guest session (measured). The client no longer shows the home-screen «المحفوظات» button to anyone but the host, and the small «صفحة صاحب الموقع» link was removed from her screen entirely.
+3. **The film did not play for her.** Not a codec problem: his film is H.264 High, 1280x720, yuv420p, AAC-LC in MP4, which Chrome on Android plays. The real cause was `GET /api/file/<fid>` answering **403** to the guest: the store record still names the room the film was *uploaded* in, and she is in the new room the film was put into from «المحفوظات». The route now also lets a guest in if her own room's current state is playing that film (`/api/rooms/<code>/state` → `src.url`), so the room that is playing a film can serve it to the guest in it. Anything else stays refused.
+
+Verified: as owner at `/owner` (session alive after 20+ minutes), «المحفوظات» → «شغّله» opened room NA3QH with the film; the copied invite was `https://etfarag-p8gt.onrender.com/#r=NA3QH&i=…`; a fresh guest browser opened it, showed no «المحفوظات» and no owner link, played the film (readyState 4, 37:58, position advancing 7.3 s → 10.4 s while the host played), the «دوسي هنا يا سرسورتي» button still played her message with hearts, and the four owner endpoints answered 403 to her session.
+
 ## Still open
 
 - **The link route is now ours and reliable for films the site stores** (see the public film link section). What is still not reliable is fetching *someone else's* link: his wortrans links arrive dead or damaged (tokens 255/257 chars), one-download links die when anything opens them, and most free hosts are behind Cloudflare (unreachable in Egypt) or need an account. A Drive link is refused by Google's per-file quota page.
