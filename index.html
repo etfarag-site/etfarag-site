@@ -1376,39 +1376,38 @@
       s += "top:-8vh;left:" + loveRand(2, 96).toFixed(1) + "%;width:" + loveRand(5, 9).toFixed(0) + "px;height:" + loveRand(9, 16).toFixed(0) + "px;background:" + loveColor() + ";border-radius:" + (Math.random() < .35 ? "50%" : "2px") + ";";
       n.style.setProperty("--dx", loveRand(-90, 90).toFixed(0) + "px");
       n.style.setProperty("--rot", loveRand(300, 900).toFixed(0) + "deg");
-      dur = loveRand(2.6, 4); delay = loveRand(0, 1.4);
-      n.style.animation = "loveFall " + dur.toFixed(2) + "s linear " + delay.toFixed(2) + "s both";
+      dur = loveRand(2.6, 4.2); delay = -loveRand(0, dur);
+      n.style.animation = "loveFall " + dur.toFixed(2) + "s linear " + delay.toFixed(2) + "s infinite";
     } else if(kind === "star"){
       n.textContent = Math.random() < .5 ? "\u2605" : "\u2726";
       s += "bottom:-8vh;left:" + loveRand(2, 96).toFixed(1) + "%;font-size:" + loveRand(9, 17).toFixed(0) + "px;color:" + loveColor() + ";";
       n.style.setProperty("--dx", loveRand(-50, 50).toFixed(0) + "px");
       n.style.setProperty("--rot", loveRand(-180, 180).toFixed(0) + "deg");
-      dur = loveRand(2.2, 3.8); delay = loveRand(0, 1.3);
-      n.style.animation = "loveUp " + dur.toFixed(2) + "s linear " + delay.toFixed(2) + "s both";
+      dur = loveRand(2.2, 3.8); delay = -loveRand(0, dur);
+      n.style.animation = "loveUp " + dur.toFixed(2) + "s linear " + delay.toFixed(2) + "s infinite";
     } else if(kind === "twinkle"){
       n.textContent = "\u2726";
       s += "top:" + loveRand(8, 88).toFixed(1) + "%;left:" + loveRand(3, 94).toFixed(1) + "%;font-size:" + loveRand(10, 18).toFixed(0) + "px;color:" + loveColor() + ";";
       dur = loveRand(0.7, 1.5);
-      n.style.animation = "loveTwinkle " + dur.toFixed(2) + "s ease-in-out " + loveRand(0, .8).toFixed(2) + "s infinite";
+      n.style.animation = "loveTwinkle " + dur.toFixed(2) + "s ease-in-out " + (-loveRand(0, dur)).toFixed(2) + "s infinite";
     } else {
       n.textContent = Math.random() < .5 ? "\u2665" : "\u2764";
       s += "bottom:-8vh;left:" + loveRand(2, 96).toFixed(1) + "%;font-size:" + loveRand(16, 30).toFixed(0) + "px;color:" + loveColor() + ";";
       n.style.setProperty("--dx", loveRand(-70, 70).toFixed(0) + "px");
       n.style.setProperty("--rot", loveRand(-40, 40).toFixed(0) + "deg");
-      dur = loveRand(2.4, 3.9); delay = loveRand(0, 1.1);
-      n.style.animation = "loveUp " + dur.toFixed(2) + "s linear " + delay.toFixed(2) + "s both";
+      dur = loveRand(2.4, 3.9); delay = -loveRand(0, dur);
+      n.style.animation = "loveUp " + dur.toFixed(2) + "s linear " + delay.toFixed(2) + "s infinite";
     }
     n.style.cssText += s;
     fx.appendChild(n);
   }
-  var loveCleanT = null;
+
   function loveClear(fx){
     Array.prototype.slice.call(fx.querySelectorAll(".loveP")).forEach(function(n){ if(n.parentNode) n.parentNode.removeChild(n); });
   }
   function lovePlay(text){
     var fx = document.getElementById("loveFx"), msg = document.getElementById("loveMsg");
     if(!fx || !msg) return;
-    clearTimeout(loveCleanT);
     loveClear(fx);
     msg.textContent = text;
     var len = text.length;
@@ -1418,18 +1417,16 @@
     void msg.offsetWidth;
     msg.style.animation = "";
     var i;
-    for(i = 0; i < 30; i++) loveParticle(fx, "heart");
-    for(i = 0; i < 44; i++) loveParticle(fx, "confetti");
-    for(i = 0; i < 22; i++) loveParticle(fx, "star");
-    for(i = 0; i < 14; i++) loveParticle(fx, "twinkle");
-    // The hearts, confetti and stars are done after a few seconds; the message stays up
-    // until she taps «قفل».
-    loveCleanT = setTimeout(function(){ loveClear(fx); }, 5500);
+    for(i = 0; i < 24; i++) loveParticle(fx, "heart");
+    for(i = 0; i < 34; i++) loveParticle(fx, "confetti");
+    for(i = 0; i < 16; i++) loveParticle(fx, "star");
+    for(i = 0; i < 10; i++) loveParticle(fx, "twinkle");
+    // The hearts, confetti and stars keep looping for as long as the card is up; «قفل»
+    // removes them all.
   }
   function loveClose(){
     var fx = document.getElementById("loveFx"), msg = document.getElementById("loveMsg");
     if(!fx) return;
-    clearTimeout(loveCleanT);
     fx.classList.add("hidden");
     loveClear(fx);
     if(msg) msg.textContent = "";
