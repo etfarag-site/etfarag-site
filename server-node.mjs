@@ -699,7 +699,19 @@ const server = http.createServer(async (req, res) => {
       if (!rec) return jsonOut(res, 404, { error: "no_file" });
       const me = await worker.fetch(new Request(url.replace(pathname, "/api/me"), { headers }), env);
       const mj = await me.json().catch(() => ({}));
-      const member = mj.role === "owner" || (mj.role === "guest" && String(mj.code || "").toUpperCase() === rec.code);
+      let member = mj.role === "owner" || (mj.role === "guest" && String(mj.code || "").toUpperCase() === rec.code);
+      // A film can be played in a room that never uploaded it (it comes from «المحفوظات»), and
+      // the store record still names the room it was uploaded in. So a guest sitting in a room
+      // that is playing this film is entitled to it too — otherwise her player gets a 403 and
+      // says the format is not supported.
+      if (!member && mj.role === "guest" && mj.code) {
+        try {
+          const stRes = await worker.fetch(new Request(url.replace(pathname, "/api/rooms/" + String(mj.code).toUpperCase() + "/state"), { headers }), env);
+          const sj = await stRes.json().catch(() => ({}));
+          const cur = String((sj && sj.state && sj.state.src && sj.state.src.url) || "");
+          if (cur === "/api/file/" + fileGet[1]) member = true;
+        } catch (e) {}
+      }
       if (!member) return jsonOut(res, 403, { error: "not_invited" });
       return serveFilm(req, res, rec);
     }
