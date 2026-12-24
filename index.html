@@ -285,17 +285,6 @@
     </div>
   </div>
 
-  <div id="loveBackdrop" class="backdrop hidden"></div>
-  <div id="loveSheet" class="sheet hidden">
-    <div class="sheetHead">
-      <strong style="font-size:15px">اكتبي رسالتك</strong>
-      <button class="btn ghost small" id="btnCloseLove" type="button">قفل</button>
-    </div>
-    <p class="hint">اكتبي اللي نفسك تقوليه ودوسي «ابعت». الرسالة هتطلع في نص الشاشة ومعاها قلوب ونجوم وورق احتفال، وبعد ٤ ثواني تختفي لوحدها.</p>
-    <textarea class="field" id="loveInput" rows="4" maxlength="700" placeholder="اكتبي هنا…" style="resize:none;line-height:1.65;max-height:34vh"></textarea>
-    <button class="btn primary" id="btnLoveSend" type="button" style="margin-top:10px">ابعت</button>
-  </div>
-
   <div id="loveFx" class="lovefx hidden" aria-hidden="true">
     <div class="loveMsg" id="loveMsg"></div>
   </div>
@@ -1363,8 +1352,16 @@
     S.lastT = t; S.lastWall = w;
   }, 1000);
 
-  // «دوسي هنا يا سرسورتي»: the guest writes a line, and for four seconds it sits in the
-  // middle of her screen inside a shower of hearts, confetti and small stars.
+  // «دوسي هنا يا سرسورتي»: the message he leaves for her. Change these lines and nothing else.
+  var LOVE_TEXT = [
+    "يا سرسورتي،",
+    "مش عارف أبدأ منين، بس من يوم ما دخلتي حياتي والدنيا بقت أحلى.",
+    "انتي مش بس اللي بحبها، انتي البيت اللي برتاح فيه بعد أي يوم تعب.",
+    "ضحكتك بتغير يومي كل يوم، وصوتك بيريّحني أكتر من أي حاجة.",
+    "وبحب فيكي حتى الحاجات اللي بتعصبني، لأنها بتبقى منك.",
+    "وعد مني إني أفضل جنبك، أفرح لفرحك وأزعل لزعلك، وأكون سندك زي ما انتي سندي.",
+    "بحبك يا سرسورتي، وبشكر ربنا كل يوم إنك في حياتي 😍😍😍"
+  ].join("\n");
   var LOVE_COLORS = ["#ff5c8a","#ff2e63","#ff9ecd","#b06ab3","#4dabf7","#3ddad7","#ffd166","#ff922b","#51cf66"];
   function loveRand(a, b){ return a + Math.random() * (b - a); }
   function loveColor(){ return LOVE_COLORS[Math.floor(Math.random() * LOVE_COLORS.length)]; }
@@ -1430,32 +1427,7 @@
       msg.textContent = "";
     }, 5000);
   }
-  function openLove(){
-    var sh = document.getElementById("loveSheet"), bk = document.getElementById("loveBackdrop");
-    if(sh) sh.classList.remove("hidden");
-    if(bk) bk.classList.remove("hidden");
-    var inp = document.getElementById("loveInput");
-    if(inp) setTimeout(function(){ try{ inp.focus(); }catch(e){} }, 150);
-  }
-  function closeLove(){
-    var sh = document.getElementById("loveSheet"), bk = document.getElementById("loveBackdrop");
-    if(sh) sh.classList.add("hidden");
-    if(bk) bk.classList.add("hidden");
-  }
-  function sendLove(){
-    var inp = document.getElementById("loveInput");
-    var t = ((inp && inp.value) || "").replace(/\r/g, "").split("\n").map(function(l){ return l.replace(/\s+/g, " ").trim(); }).join("\n").replace(/^\n+|\n+$/g, "");
-    if(!t){ toast("اكتبي حاجة الأول"); return; }
-    if(inp) inp.value = "";
-    closeLove();
-    lovePlay(t);
-  }
-  $("#btnLove").addEventListener("click", openLove);
-  $("#btnCloseLove").addEventListener("click", closeLove);
-  $("#btnLoveSend").addEventListener("click", sendLove);
-  document.addEventListener("click", function(e){
-    if(e.target && e.target.id === "loveBackdrop") closeLove();
-  });
+  $("#btnLove").addEventListener("click", function(){ lovePlay(LOVE_TEXT); });
   var mh = (location.hash||"").match(/h=([A-Za-z0-9]{4,8})/);
   var mr = (location.hash||"").match(/#r=([A-Za-z0-9]{4,8})&i=([A-Za-z0-9_-]+)/);
   api("/api/me").then(function(r){
