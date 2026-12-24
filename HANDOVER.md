@@ -146,6 +146,18 @@ Fix: when the host is already in a room, «شغّله» now puts the film into *
 
 Verified live with two real browsers at 390x844 held together for over four minutes: both joined room F2MKY (presence 2 on both sides), still 2 after 100 s, host pressed «شغّله» from «المحفوظات» — both stayed in F2MKY, presence stayed 2, the film played on both, and two minutes later the host was at 125.8 s and the guest at 124.6 s (in sync within about a second).
 
+## The guest's film kept cutting out and restarting (fixed 2026-12-24 10:30 Cairo, commit a53da6d)
+
+Her player went black, showed «بنجهّز الفيلم» at 0:00 and then jumped ahead — every second or so.
+
+Cause: the guest decided whether to reload the film with `JSON.stringify(S.src) !== JSON.stringify(state.src)`. The room state writes `{url, kind}` while `playUrl()` builds `{kind, url, proxy}`, so the two never matched and the guest reloaded the whole film on **every state push** (the host pushes about once a second while playing). Each reload reset to 0:00, then the sync sought forward to the host's position — exactly the cut he recorded.
+
+Fix: `sameSrc(a, b)` compares what a source means (kind, url, id, drive, proxy) instead of the order its keys were written in, and both the poll and `applyRemote` use it. A retry after a stall now also resumes at the position she was at instead of 0:00.
+
+Not a bandwidth or codec problem: the server answers a 20 MB range read at 16.6 MB/s, and the film is 344 MB over 2278 s (about 1.3 Mbit/s), so one viewer needs a fraction of what the server gives. Nothing to convert, no server change.
+
+Verified live with two browsers at 390x844: 3 minutes 20 seconds of continuous playback in room WBEDH, the guest's `loadstart` count stayed at **1** (no reload), presence stayed 2 on both sides, and the positions were identical at every sample (126.4/126.4, 156.6/156.6, 186.7/186.7 s); the screenshots at 10:30:05 show the same frame on both screens.
+
 ## Still open
 
 - **The link route is now ours and reliable for films the site stores** (see the public film link section). What is still not reliable is fetching *someone else's* link: his wortrans links arrive dead or damaged (tokens 255/257 chars), one-download links die when anything opens them, and most free hosts are behind Cloudflare (unreachable in Egypt) or need an account. A Drive link is refused by Google's per-file quota page.
