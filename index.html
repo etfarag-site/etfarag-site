@@ -1233,6 +1233,30 @@
   // and it gets the film without uploading anything again.
   function playSavedFilm(fid, btn){
     if(btn){ btn.disabled = true; btn.textContent = "بيفتح…"; }
+    // He is already watching with her: the film goes into THAT room, so neither of them moves.
+    // Opening a fresh room here used to split them — he left for the new room, she stayed in
+    // the old one, and each side saw «1 متصل».
+    if(S.code && S.role === "host"){
+      api("/api/rooms/" + S.code + "/use-film", {method:"POST", body: JSON.stringify({fid: fid})}).then(function(r){
+        if(r.status !== 200){ openFreshRoom(fid, btn); return; }
+        closeFilms();
+        var url = "/api/file/" + fid;
+        // same key order as the room state the server writes, so the poll does not reload it
+        S.src = {url: url, kind: "video"};
+        S.retries = 0;
+        // the state we just caused is ours; do not let our own poll apply it back
+        S.lastStateAt = Date.now() + 500;
+        loadVideo(url);
+        setTimeout(pushState, 700);
+        toast("الفيلم اشتغل في الأوضة");
+        if(btn){ btn.disabled = false; btn.textContent = "شغّله"; }
+      }).catch(function(){ openFreshRoom(fid, btn); });
+      return;
+    }
+    openFreshRoom(fid, btn);
+  }
+  // Not in a room yet (or the room is gone): open a fresh one and put the film in it.
+  function openFreshRoom(fid, btn){
     api("/api/rooms", {method:"POST", body:"{}"}).then(function(r){
       var d = (r && r.body) || {};
       if(r.status !== 201 || !d.code){ if(btn){ btn.disabled = false; btn.textContent = "شغّله"; } toast("مش قادر أفتح أوضة. جرّب تاني."); return; }
