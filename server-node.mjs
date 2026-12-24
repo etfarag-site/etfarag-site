@@ -402,7 +402,11 @@ const { default: worker, Room } = await import(path.join(HERE, "worker.mjs"));
 // The server now writes it itself, with a short-lived owner session it mints here.
 function mintOwnerCookie() {
   try {
-    const body = Buffer.from(JSON.stringify({ role: "owner", exp: Date.now() + 10 * 60 * 1000 })).toString("base64url");
+    // 12 hours, the same life the Worker's own login gives and the same Max-Age the cookie
+    // carries. A 10-minute token here logged the owner out mid-session: any reload after ten
+    // minutes (opening a film from «المحفوظات», or the page updating itself on a new build)
+    // landed him back on the password screen.
+    const body = Buffer.from(JSON.stringify({ role: "owner", exp: Date.now() + 12 * 3600 * 1000 })).toString("base64url");
     const mac = crypto.createHmac("sha256", env.SESSION_SECRET || "").update(body).digest("base64url");
     return "sid=" + body + "." + mac;
   } catch (e) { return ""; }
