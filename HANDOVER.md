@@ -136,6 +136,16 @@ Three things he hit, all fixed and verified with two real browsers at 390x844:
 
 Verified: as owner at `/owner` (session alive after 20+ minutes), «المحفوظات» → «شغّله» opened room NA3QH with the film; the copied invite was `https://etfarag-p8gt.onrender.com/#r=NA3QH&i=…`; a fresh guest browser opened it, showed no «المحفوظات» and no owner link, played the film (readyState 4, 37:58, position advancing 7.3 s → 10.4 s while the host played), the «دوسي هنا يا سرسورتي» button still played her message with hearts, and the four owner endpoints answered 403 to her session.
 
+## They were being split into two rooms (fixed 2026-12-24 10:15 Cairo, commit 779062d)
+
+He watched with Sara, then opened a film from «المحفوظات»: his side said 2 connected, then a minute later each side said 1 — they were in different rooms and her player said «مستني صاحب الغرفة يشغّل حاجة».
+
+Cause: `playSavedFilm()` always created a **new** room (`POST /api/rooms`) and entered it, so pressing «شغّله» moved the host out of the room he was watching in and left the guest behind in the old one. Nothing else was moving them: the codes never changed on their own, the ping always used `S.code`, and the cookie stayed on the same room.
+
+Fix: when the host is already in a room, «شغّله» now puts the film into **that** room (`POST /api/rooms/<current code>/use-film`), loads it locally and pushes the state, so neither side moves. Only when he is not in a room (or the room is gone) does it open a fresh one. `S.src` is built with the same key order the server writes (`{url, kind}`) so the host's own poll does not reload the film, and `S.lastStateAt` is bumped past the state the server just wrote for us.
+
+Verified live with two real browsers at 390x844 held together for over four minutes: both joined room F2MKY (presence 2 on both sides), still 2 after 100 s, host pressed «شغّله» from «المحفوظات» — both stayed in F2MKY, presence stayed 2, the film played on both, and two minutes later the host was at 125.8 s and the guest at 124.6 s (in sync within about a second).
+
 ## Still open
 
 - **The link route is now ours and reliable for films the site stores** (see the public film link section). What is still not reliable is fetching *someone else's* link: his wortrans links arrive dead or damaged (tokens 255/257 chars), one-download links die when anything opens them, and most free hosts are behind Cloudflare (unreachable in Egypt) or need an account. A Drive link is refused by Google's per-file quota page.
