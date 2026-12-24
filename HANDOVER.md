@@ -102,9 +102,9 @@ Every film the site stores has a stable public link of its own. No login, no roo
 - There is no writing panel and no input box anywhere. The message is stored in the page: `var LOVE_TEXT = [...]` in `index.html` (one array of lines, joined with newlines). Change those lines and nothing else to change the message.
 - One tap plays it at once: the text appears in `#loveMsg` inside the full-screen overlay `#loveFx`, with 30 hearts, 44 confetti pieces, 22 small stars and 14 twinkling stars. Plain DOM elements animated by three keyframes (`loveUp`, `loveFall`, `loveTwinkle`); no library, no canvas.
 - `white-space:pre-line` keeps the line breaks, and the font steps 22 → 18 → 16 → 14.5 px by message length so the whole message fits a phone screen.
-- Timing: 0.5 s pop-in, then the message fully visible for 4 s, then a 0.5 s fade; the overlay and every particle are removed at 5 s. The two timers are cleared on each tap, so a second tap plays it again from the start.
+- There is no timer and no auto-hide. The message appears the moment she taps and stays on screen until she taps «قفل» (the `#loveClose` button under the card). The hearts, confetti and stars play once on appearance and are cleaned out of the DOM after 5.5 s; the card itself stays. `loveClose()` hides the overlay, clears the text and lets the button be tapped again.
 - Nothing goes to the server: no endpoint, no room state, no chat message. A tap is local to that guest's screen.
-- Verified on the live build as a real guest (fresh browser, no cookies, 390x844, room ABA54): one tap showed the 7-line message with 110 particles; the overlay was `lovefx hidden` with 0 particles 5.7 s later; a second tap played it again (110 particles). The host's own room page shows no button.
+- Verified on the live build as a real guest (fresh browser, no cookies, 390x844, room BLDE5): one tap showed the 7-line message with 110 particles and the «قفل» button; 12 s later the message was still up with the button visible and the particles gone; «قفل» hid it and cleared it; the next tap played it again (110 particles). The host's own room page shows no button.
 
 ## Still open
 
