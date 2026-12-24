@@ -106,6 +106,15 @@ Every film the site stores has a stable public link of its own. No login, no roo
 - Nothing goes to the server: no endpoint, no room state, no chat message. A tap is local to that guest's screen.
 - Verified on the live build as a real guest (fresh browser, no cookies, 390x844, room SV9T9): 22 s after the tap there were still 84 particles on screen, their transforms changing between reads, and the frame rate matched the idle page (26 fps animated vs 27 fps with everything closed in the same browser, so the loop costs no frames there); «قفل» left `lovefx hidden` with 0 particles and the text cleared, and the next tap played it again. The host's own room page shows no button.
 
+## The owner's own door: /owner (added 2026-12-24 09:25 Cairo, commit 74095de)
+
+- `https://etfarag-p8gt.onrender.com/owner` (and `/?owner=1`) always shows the owner password screen, even when the browser still carries a guest session from an invite link. Before this, a guest cookie with a room code sent the page straight into that room as a guest, so the owner could not reach his own page.
+- Server side: `server-node.mjs` rewrites `/owner` to `/` before the Worker sees it, so the same page is served with the same vendor rewrite. Nothing else in the request path changes.
+- Client side: `OWNER_ENTRY` in `index.html` (pathname `/owner` or `?owner=1`) skips the hash/cookie auto-entry: owner session shows the home screen, anything else shows the login screen.
+- The password check is untouched: a wrong password still answers «الباسورد غلط», and the server still verifies against `pw.txt` / `OWNER_PASSWORD_HASH`.
+- A guest sees a small «صفحة صاحب الموقع» link under the chat in the room (`#ownerLink`, guest only) that goes to `/owner`.
+- Verified live: fresh browser at `/owner` showed the login screen; the correct password landed on the home screen and a room created from there worked; a browser holding a guest session opened the invite link as a guest, showed the link, and tapping it went to the login screen instead of the room; a wrong password was refused; the invite link still opened the room afterwards.
+
 ## Still open
 
 - **The link route is now ours and reliable for films the site stores** (see the public film link section). What is still not reliable is fetching *someone else's* link: his wortrans links arrive dead or damaged (tokens 255/257 chars), one-download links die when anything opens them, and most free hosts are behind Cloudflare (unreachable in Egypt) or need an account. A Drive link is refused by Google's per-file quota page.
