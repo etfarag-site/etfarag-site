@@ -158,6 +158,27 @@ Not a bandwidth or codec problem: the server answers a 20 MB range read at 16.6 
 
 Verified live with two browsers at 390x844: 3 minutes 20 seconds of continuous playback in room WBEDH, the guest's `loadstart` count stayed at **1** (no reload), presence stayed 2 on both sides, and the positions were identical at every sample (126.4/126.4, 156.6/156.6, 186.7/186.7 s); the screenshots at 10:30:05 show the same frame on both screens.
 
+## Switching to WhatsApp put them in two different rooms (fixed 2026-12-24 10:52 Cairo, commit 566af3e)
+
+He wrote: when he or the guest leaves the browser to write a WhatsApp message and comes back, "the site restarts and puts each of us in a room alone".
+
+Three things were wrong, all of them on the page:
+
+1. `pagehide` sent a ping with `leave:true`, so the moment his phone left the browser the room counted him gone and she saw «1 متصل».
+2. `pagehide` also published the film as `playing:false`, so her film stopped while he typed.
+3. When the phone throws the tab away, Safari reloads the page from scratch. The room only existed in the address (`#h=CODE` for him, `#r=CODE&i=INV` for her). A reload that lost that part dropped him on the home screen, and pressing «شغّله» from there ran `openFreshRoom` — a brand-new room, with her left behind in the old one. That is the split.
+
+What changed:
+
+* The room is now remembered in the browser (`wp_room` in localStorage, 12 hours): code, role and the invite. Any reload, hash or no hash, puts him back in the room he was in; she rejoins with the invite we kept.
+* `pagehide` no longer marks anyone as gone and no longer pauses the film. The server's presence window went from 40 seconds to two minutes, so a short app switch keeps «2 متصل» on both sides.
+* Coming back (`pageshow`, and the page becoming visible) pings again, the guest re-syncs to the host, and the host's player resumes if he had it playing.
+* The host has a «الرئيسية» button in the room now: it forgets the room on purpose and goes home, so the sticky room never traps him.
+
+Verified with two browsers at 390x844 in room DFNGS: guest hidden 95 s (with a pagehide) came back in DFNGS, «2 متصل», 230.6 s against the host's 230.7 s, and her player had not reloaded once; a full guest reload landed back in DFNGS playing, 241.2 against 241.3; host hidden 90 s — her film kept playing the whole time (296 s mid-way) and both sat at 340.6/340.8 after; a full host reload landed back in DFNGS playing, 348.9 against 349.0; and opening the bare site address with no room code at all went back into DFNGS, which is the exact path that used to split them.
+
+One limit that is not a bug: the free Render instance sleeps after about 15 minutes with no traffic and takes up to a minute to wake, and rooms live in memory, so a restart can leave a room without its film. The room itself comes back; press «شغّله» again and she is still in it. A paid instance removes the sleep.
+
 ## Still open
 
 - **The link route is now ours and reliable for films the site stores** (see the public film link section). What is still not reliable is fetching *someone else's* link: his wortrans links arrive dead or damaged (tokens 255/257 chars), one-download links die when anything opens them, and most free hosts are behind Cloudflare (unreachable in Egypt) or need an account. A Drive link is refused by Google's per-file quota page.
