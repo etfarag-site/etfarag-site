@@ -267,7 +267,7 @@ export class Room {
       const people = [];
       for (const k of Object.keys(this.presence)) {
         const v = this.presence[k];
-        if (!v || now - v.at > 40000) { delete this.presence[k]; continue; }
+        if (!v || now - v.at > 120000) { delete this.presence[k]; continue; }
         people.push({ role: v.role, country: v.country || "" });
       }
       people.sort(function(a, b){ return a.role === b.role ? 0 : (a.role === "host" ? -1 : 1); });

@@ -195,6 +195,7 @@
         <button class="btn ghost small" id="btnCopyLink" title="انسخ لينك الدعوة">دعوة</button>
         <button class="btn ghost small hidden" id="btnFilmLink" title="لينك الفيلم">لينك الفيلم</button>
         <button class="btn ghost small hidden" id="btnFilms" title="الفيلم المحفوظة">المحفوظات</button>
+        <button class="btn ghost small hidden" id="btnHomeRoom" title="الرئيسية">الرئيسية</button>
       </div>
     </div>
 
@@ -510,6 +511,25 @@
   }
   function brandUp(){ var b=document.getElementById("brand"); if(b) b.textContent="Amir & Sara"; document.title="Amir & Sara"; }
   function screens(id){ ["login","home","room"].forEach(function(k){ $("#"+k).classList.toggle("hidden", k!==id); }); }
+
+  /* The room he is in is remembered in the browser, not only in the address bar. A phone that
+     switches to WhatsApp and comes back reloads the page from scratch, and a reload that lost
+     the #h=… part used to drop him on the home screen: pressing «شغّله» then opened a NEW room
+     and left her behind in the old one. Now the page comes back to the room it was in. */
+  var ROOM_KEY = "wp_room";
+  var ROOM_MAX_AGE = 12 * 3600 * 1000;
+  function saveRoom(code, role, invite){
+    try{ localStorage.setItem(ROOM_KEY, JSON.stringify({ code: code, role: role, invite: invite || null, at: Date.now() })); }catch(e){}
+  }
+  function savedRoom(){
+    try{
+      var j = JSON.parse(localStorage.getItem(ROOM_KEY) || "null");
+      if(!j || !j.code) return null;
+      if(Date.now() - (j.at || 0) > ROOM_MAX_AGE) return null;
+      return j;
+    }catch(e){ return null; }
+  }
+  function clearSavedRoom(){ try{ localStorage.removeItem(ROOM_KEY); }catch(e){} }
 
   /* media */
   function ready(){ return S.src && (S.src.kind==="yt" ? (S.player && S.ytReady) : (video.readyState > 0)); }
@@ -879,11 +899,14 @@
     $("#hostTools").classList.toggle("hidden", role!=="host");
     var fh = document.getElementById("btnFilmsHome");
     if(fh) fh.classList.toggle("hidden", role!=="host");
+    var bh = document.getElementById("btnHomeRoom");
+    if(bh) bh.classList.toggle("hidden", role!=="host");
     var lc = document.getElementById("loveCard");
     if(lc) lc.classList.toggle("hidden", role!=="guest");
     var oa = document.getElementById("btnOpenAdd");
     if(oa) oa.classList.toggle("hidden", role!=="host");
     if(role==="host") history.replaceState(null,"","#h="+code);
+    saveRoom(code, role, invite || null);
     // A room opened by code (from «المحفوظات») has no invite in the page yet; the invite is
     // derived from the room code, so ask the server for it or the «دعوة» button hands out a
     // broken link.
@@ -1352,6 +1375,12 @@
   document.addEventListener("click", function(e){
     if(e.target && e.target.id === "btnFilms") openFilms();
     if(e.target && e.target.id === "btnFilmsHome") openFilms();
+    if(e.target && e.target.id === "btnHomeRoom"){
+      // Deliberately leaving the room: forget it, so a reload does not pull him back in.
+      clearSavedRoom();
+      try{ history.replaceState(null, "", "/owner"); }catch(e){}
+      screens("home"); brandUp();
+    }
     if(e.target && (e.target.id === "btnCloseFilms" || e.target.id === "filmsBackdrop")) closeFilms();
   });
   // The invite is always a guest link on the site root: copying it from /owner (or any other
@@ -1380,8 +1409,8 @@
     mediaFail();
   });
   video.addEventListener("volumechange", function(){ if(!video.muted) S.userUnmuted = true; });
-  video.addEventListener("play", pushState);
-  video.addEventListener("pause", pushState);
+  video.addEventListener("play", function(){ S.wantPlaying = true; pushState(); });
+  video.addEventListener("pause", function(){ S.wantPlaying = false; pushState(); });
   function bufferedAhead(t){
     try{
       var b = video.buffered;
@@ -1502,9 +1531,17 @@
     var role = r.body && r.body.role;
     if(mr){
       var gcode = mr[1].toUpperCase(), ginv = mr[2];
-      api("/api/rooms/"+gcode+"/join", {method:"POST", body:JSON.stringify({invite:ginv})}).then(function(j){
-        if(j.status===200) enterRoom(gcode, "guest", ginv); else screens("login");
-      });
+      function joinOnce(tries){
+        api("/api/rooms/"+gcode+"/join", {method:"POST", body:JSON.stringify({invite:ginv})}).then(function(j){
+          if(j.status===200) enterRoom(gcode, "guest", ginv);
+          else if(tries > 0) setTimeout(function(){ joinOnce(tries - 1); }, 2500);
+          else screens("login");
+        }).catch(function(){
+          // A free server that went to sleep takes a while to answer the first request.
+          if(tries > 0) setTimeout(function(){ joinOnce(tries - 1); }, 4000); else screens("login");
+        });
+      }
+      joinOnce(2);
       return;
     }
     if(OWNER_ENTRY){
@@ -1513,15 +1550,33 @@
         // opened from «المحفوظات» lands back in that room instead of the home screen.
         try{ history.replaceState(null, "", "/" + (location.hash || "")); }catch(e){}
         if(mh){ enterRoom(mh[1].toUpperCase(), "host", null); }
-        else { screens("home"); brandUp(); }
+        else {
+          var hv = savedRoom();
+          if(hv && hv.role === "host") enterRoom(hv.code, "host", hv.invite || null);
+          else { screens("home"); brandUp(); }
+        }
       }
       else { screens("login"); }
       return;
     }
-    if(mh && role==="owner"){ enterRoom(mh[1].toUpperCase(), "host", null); }
-    else if(role==="owner"){ screens("home"); }
-    else if(role==="guest" && r.body.code){ enterRoom(r.body.code, "guest", null); }
-    else { screens("login"); }
+    var sv = savedRoom();
+    if(role==="owner"){
+      if(mh){ enterRoom(mh[1].toUpperCase(), "host", null); }
+      else if(sv && sv.role === "host"){ enterRoom(sv.code, "host", sv.invite || null); }
+      else { screens("home"); brandUp(); }
+      return;
+    }
+    if(role==="guest" && r.body.code){ enterRoom(r.body.code, "guest", (sv && sv.invite) || null); return; }
+    // Her phone reloaded the page and the invite fell out of the address: rejoin the room she
+    // was in, with the invite we kept, instead of showing her the owner's password screen.
+    if(sv && sv.role === "guest" && sv.invite){
+      api("/api/rooms/" + sv.code + "/join", {method:"POST", body:JSON.stringify({invite:sv.invite})}).then(function(j){
+        if(j.status === 200) enterRoom(sv.code, "guest", sv.invite);
+        else { clearSavedRoom(); screens("login"); }
+      }).catch(function(){ screens("login"); });
+      return;
+    }
+    screens("login");
   }).catch(function(){ screens("login"); });
 
   var MY_BUILD = (document.querySelector('meta[name="wp-build"]') || {}).content || "";
@@ -1599,6 +1654,7 @@
     api("/api/rooms/" + S.code + "/ping", { method:"POST", body: JSON.stringify({ id: MYID }) }).then(function(r){
       if(r.status !== 200) return;
       var b = r.body || {};
+      if(!S.roomSavedAt || Date.now() - S.roomSavedAt > 60000){ S.roomSavedAt = Date.now(); saveRoom(S.code, S.role, S.invite); }
       S.people = b.people || [];
       var c = document.getElementById("liveCount");
       if(c) c.textContent = String(b.count || 0);
@@ -1630,20 +1686,27 @@
     if(e.target && (e.target.id === "btnClosePeople" || e.target.id === "peopleBackdrop")) closePeople();
     if(e.target && e.target.id === "linkBackdrop") closeLinkSheet();
   });
-  document.addEventListener("visibilitychange", function(){ if(!document.hidden) pingPresence(); });
-  window.addEventListener("pagehide", function(){
+  // Switching to WhatsApp to write a message is not leaving the room. The page used to mark
+  // itself gone on pagehide (so the other side saw «1 متصل» at once) and to publish the film as
+  // paused (so her film stopped while he typed). Both are gone: the seat is kept, and the room
+  // only lets go of someone the server has not heard from for two minutes.
+  function backInTheRoom(){
+    if(!S.code) return;
+    pingPresence();
+    // A phone pauses a hidden video, and a reloaded page starts paused. Put it back the way it
+    // was: the guest re-syncs to the host, and the host carries on where he was.
     try{
-      if(S.role === "host" && S.code && S.src && S.src.kind !== "stream"){
-        var body = JSON.stringify({ src: S.src, t: nowT(), playing: false });
-        fetch("/api/rooms/" + S.code + "/state", { method:"POST", keepalive:true, credentials:"same-origin",
-          headers:{ "content-type":"application/json" }, body: body });
-      }
+      if(S.role === "guest"){ S.lastStateAt = 0; }
+      else if(S.wantPlaying && S.src && video && video.paused){ video.play().catch(function(){}); }
     }catch(e){}
-
+  }
+  document.addEventListener("visibilitychange", function(){ if(!document.hidden) setTimeout(backInTheRoom, 250); });
+  window.addEventListener("pageshow", function(){ setTimeout(backInTheRoom, 300); });
+  window.addEventListener("pagehide", function(){
     try{
       if(!S.code) return;
       fetch("/api/rooms/" + S.code + "/ping", { method:"POST", keepalive:true, credentials:"same-origin",
-        headers:{ "content-type":"application/json" }, body: JSON.stringify({ id: MYID, leave:true }) });
+        headers:{ "content-type":"application/json" }, body: JSON.stringify({ id: MYID }) });
     }catch(e){}
   });
   // ---- theme (night = black, day = white) ----

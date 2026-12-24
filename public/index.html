@@ -195,6 +195,7 @@
         <button class="btn ghost small" id="btnCopyLink" title="انسخ لينك الدعوة">دعوة</button>
         <button class="btn ghost small hidden" id="btnFilmLink" title="لينك الفيلم">لينك الفيلم</button>
         <button class="btn ghost small hidden" id="btnFilms" title="الفيلم المحفوظة">المحفوظات</button>
+        <button class="btn ghost small hidden" id="btnHomeRoom" title="الرئيسية">الرئيسية</button>
       </div>
     </div>
 
@@ -229,7 +230,6 @@
         <button class="btn primary" id="btnSend">ابعت</button>
       </div>
     </div>
-    <a class="ownerlink hidden" id="ownerLink" href="/owner">صفحة صاحب الموقع</a>
   </section>
 
   <div class="foot">نسخة تجريبية</div>
@@ -329,7 +329,7 @@
       + "@keyframes loveTwinkle{0%,100%{opacity:.15;transform:scale(.65)}50%{opacity:1;transform:scale(1.2)}}"
       + ".loveClose{position:relative;z-index:3;width:auto;min-width:130px;padding:12px 26px;font-size:14.5px;border-radius:14px;background:rgba(255,255,255,.16);border:1px solid rgba(255,255,255,.34);color:#fff;font-family:inherit;font-weight:700;cursor:pointer}"
       + ".loveClose:active{transform:scale(.97)}"
-      + ".ownerlink{display:block;flex:0 0 auto;text-align:center;font-size:11.5px;color:var(--foot);text-decoration:none;padding:7px 0 9px}";
+;
     document.head.appendChild(st);
   })();
   var PEER_OPTS = { debug:1, config:{ iceServers:[
@@ -512,6 +512,25 @@
   function brandUp(){ var b=document.getElementById("brand"); if(b) b.textContent="Amir & Sara"; document.title="Amir & Sara"; }
   function screens(id){ ["login","home","room"].forEach(function(k){ $("#"+k).classList.toggle("hidden", k!==id); }); }
 
+  /* The room he is in is remembered in the browser, not only in the address bar. A phone that
+     switches to WhatsApp and comes back reloads the page from scratch, and a reload that lost
+     the #h=… part used to drop him on the home screen: pressing «شغّله» then opened a NEW room
+     and left her behind in the old one. Now the page comes back to the room it was in. */
+  var ROOM_KEY = "wp_room";
+  var ROOM_MAX_AGE = 12 * 3600 * 1000;
+  function saveRoom(code, role, invite){
+    try{ localStorage.setItem(ROOM_KEY, JSON.stringify({ code: code, role: role, invite: invite || null, at: Date.now() })); }catch(e){}
+  }
+  function savedRoom(){
+    try{
+      var j = JSON.parse(localStorage.getItem(ROOM_KEY) || "null");
+      if(!j || !j.code) return null;
+      if(Date.now() - (j.at || 0) > ROOM_MAX_AGE) return null;
+      return j;
+    }catch(e){ return null; }
+  }
+  function clearSavedRoom(){ try{ localStorage.removeItem(ROOM_KEY); }catch(e){} }
+
   /* media */
   function ready(){ return S.src && (S.src.kind==="yt" ? (S.player && S.ytReady) : (video.readyState > 0)); }
   function nowT(){ if(!ready()) return 0; return S.src.kind==="yt" ? (S.player.getCurrentTime()||0) : (video.currentTime||0); }
@@ -619,7 +638,20 @@
       S.retries = (S.retries || 0) + 1;
       if(S.retries <= 4){
         setStatus("بنجهّز الفيلم… بنحاول تاني (" + S.retries + ")");
-        setTimeout(function(){ if(S.src && S.src.url) loadVideo(S.src.url); }, 1200 * S.retries);
+        var back = 0;
+        try{ back = video.currentTime || 0; }catch(e){}
+        setTimeout(function(){
+          if(!S.src || !S.src.url) return;
+          loadVideo(S.src.url);
+          if(back > 1){
+            var once = function(){
+              video.removeEventListener("loadedmetadata", once);
+              try{ video.currentTime = back; }catch(e){}
+              video.play().catch(function(){});
+            };
+            video.addEventListener("loadedmetadata", once);
+          }
+        }, 1200 * S.retries);
         return;
       }
     }
@@ -747,6 +779,14 @@
     });
   }
 
+  function sameSrc(a, b){
+    if(!a || !b) return false;
+    return String(a.kind || "") === String(b.kind || "")
+      && String(a.url || "") === String(b.url || "")
+      && String(a.id || "") === String(b.id || "")
+      && !!a.drive === !!b.drive
+      && !!a.proxy === !!b.proxy;
+  }
   function pushState(){
     if(S.role!=="host" || S.applying || !S.code) return;
     S.lastPush = Date.now();
@@ -775,8 +815,8 @@
         if(S.role==="guest"){
           var age = (b.now && b.state.updatedAt) ? Math.max(0, b.now - b.state.updatedAt) : 0;
           var k = b.state.src && b.state.src.kind;
-          var sameSrc = !!(S.src && b.state.src && JSON.stringify(S.src)===JSON.stringify(b.state.src));
-          if(k === "yt" || k === "stream" || !sameSrc){
+          var same = sameSrc(S.src, b.state.src);
+          if(k === "yt" || k === "stream" || !same){
             S.remote = { t: b.state.t, at: Date.now() - age, playing: !!b.state.playing };
             applyRemote(b.state);
           } else if(b.state.playing && ready() && !video.paused){
@@ -792,7 +832,7 @@
   function applyRemote(st){
     if(!st) return;
     S.applying = true;
-    var needLoad = st.src && (!S.src || JSON.stringify(S.src)!==JSON.stringify(st.src));
+    var needLoad = st.src && !sameSrc(S.src, st.src);
     if(needLoad){
       if(st.src.kind==="yt") playYouTube(st.src.id);
       else if(st.src.kind==="hls") playHls(st.src.url);
@@ -857,13 +897,16 @@
     S.userUnmuted = false;
     screens("room"); brandUp(); $("#roomCode").textContent = code;
     $("#hostTools").classList.toggle("hidden", role!=="host");
+    var fh = document.getElementById("btnFilmsHome");
+    if(fh) fh.classList.toggle("hidden", role!=="host");
+    var bh = document.getElementById("btnHomeRoom");
+    if(bh) bh.classList.toggle("hidden", role!=="host");
     var lc = document.getElementById("loveCard");
     if(lc) lc.classList.toggle("hidden", role!=="guest");
-    var ol = document.getElementById("ownerLink");
-    if(ol) ol.classList.toggle("hidden", role!=="guest");
     var oa = document.getElementById("btnOpenAdd");
     if(oa) oa.classList.toggle("hidden", role!=="host");
     if(role==="host") history.replaceState(null,"","#h="+code);
+    saveRoom(code, role, invite || null);
     // A room opened by code (from «المحفوظات») has no invite in the page yet; the invite is
     // derived from the room code, so ask the server for it or the «دعوة» button hands out a
     // broken link.
@@ -1234,14 +1277,37 @@
   // and it gets the film without uploading anything again.
   function playSavedFilm(fid, btn){
     if(btn){ btn.disabled = true; btn.textContent = "بيفتح…"; }
+    // He is already watching with her: the film goes into THAT room, so neither of them moves.
+    // Opening a fresh room here used to split them — he left for the new room, she stayed in
+    // the old one, and each side saw «1 متصل».
+    if(S.code && S.role === "host"){
+      api("/api/rooms/" + S.code + "/use-film", {method:"POST", body: JSON.stringify({fid: fid})}).then(function(r){
+        if(r.status !== 200){ openFreshRoom(fid, btn); return; }
+        closeFilms();
+        var url = "/api/file/" + fid;
+        // same key order as the room state the server writes, so the poll does not reload it
+        S.src = {url: url, kind: "video"};
+        S.retries = 0;
+        // the state we just caused is ours; do not let our own poll apply it back
+        S.lastStateAt = Date.now() + 500;
+        loadVideo(url);
+        setTimeout(pushState, 700);
+        toast("الفيلم اشتغل في الأوضة");
+        if(btn){ btn.disabled = false; btn.textContent = "شغّله"; }
+      }).catch(function(){ openFreshRoom(fid, btn); });
+      return;
+    }
+    openFreshRoom(fid, btn);
+  }
+  // Not in a room yet (or the room is gone): open a fresh one and put the film in it.
+  function openFreshRoom(fid, btn){
     api("/api/rooms", {method:"POST", body:"{}"}).then(function(r){
       var d = (r && r.body) || {};
       if(r.status !== 201 || !d.code){ if(btn){ btn.disabled = false; btn.textContent = "شغّله"; } toast("مش قادر أفتح أوضة. جرّب تاني."); return; }
       api("/api/rooms/" + d.code + "/use-film", {method:"POST", body: JSON.stringify({fid: fid})}).then(function(r2){
         if(r2.status !== 200){ if(btn){ btn.disabled = false; btn.textContent = "شغّله"; } toast("مش قادر أشغّل الفيلم. جرّب تاني."); return; }
         closeFilms();
-        location.hash = "#h=" + d.code;
-        location.reload();
+        enterRoom(d.code, "host", null);
       });
     }).catch(function(){ if(btn){ btn.disabled = false; btn.textContent = "شغّله"; } toast("مش قادر أفتح أوضة. جرّب تاني."); });
   }
@@ -1309,12 +1375,31 @@
   document.addEventListener("click", function(e){
     if(e.target && e.target.id === "btnFilms") openFilms();
     if(e.target && e.target.id === "btnFilmsHome") openFilms();
+    if(e.target && e.target.id === "btnHomeRoom"){
+      // Deliberately leaving the room: forget it, so a reload does not pull him back in.
+      clearSavedRoom();
+      try{ history.replaceState(null, "", "/owner"); }catch(e){}
+      screens("home"); brandUp();
+    }
     if(e.target && (e.target.id === "btnCloseFilms" || e.target.id === "filmsBackdrop")) closeFilms();
   });
-  $("#btnCopyLink").addEventListener("click", function(){
-    var link = location.origin + location.pathname + "#r=" + S.code + "&i=" + S.invite;
+  // The invite is always a guest link on the site root: copying it from /owner (or any other
+  // page) must never hand out the owner's door, or the guest lands on the password screen.
+  function copyInviteLink(){
+    var link = location.origin + "/#r=" + S.code + "&i=" + S.invite;
     if(navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(link).then(function(){toast("اتنسخ");}, function(){toast(link);});
     else toast(link);
+  }
+  $("#btnCopyLink").addEventListener("click", function(){
+    if(!S.code) return;
+    if(!S.invite){
+      api("/api/invite/" + S.code).then(function(r){
+        if(r.status === 200 && r.body && r.body.invite) S.invite = r.body.invite;
+        copyInviteLink();
+      }).catch(copyInviteLink);
+      return;
+    }
+    copyInviteLink();
   });
   video.addEventListener("loadedmetadata", mediaOk);
   video.addEventListener("canplay", mediaOk);
@@ -1324,8 +1409,8 @@
     mediaFail();
   });
   video.addEventListener("volumechange", function(){ if(!video.muted) S.userUnmuted = true; });
-  video.addEventListener("play", pushState);
-  video.addEventListener("pause", pushState);
+  video.addEventListener("play", function(){ S.wantPlaying = true; pushState(); });
+  video.addEventListener("pause", function(){ S.wantPlaying = false; pushState(); });
   function bufferedAhead(t){
     try{
       var b = video.buffered;
@@ -1444,21 +1529,54 @@
   var mr = (location.hash||"").match(/#r=([A-Za-z0-9]{4,8})&i=([A-Za-z0-9_-]+)/);
   api("/api/me").then(function(r){
     var role = r.body && r.body.role;
+    if(mr){
+      var gcode = mr[1].toUpperCase(), ginv = mr[2];
+      function joinOnce(tries){
+        api("/api/rooms/"+gcode+"/join", {method:"POST", body:JSON.stringify({invite:ginv})}).then(function(j){
+          if(j.status===200) enterRoom(gcode, "guest", ginv);
+          else if(tries > 0) setTimeout(function(){ joinOnce(tries - 1); }, 2500);
+          else screens("login");
+        }).catch(function(){
+          // A free server that went to sleep takes a while to answer the first request.
+          if(tries > 0) setTimeout(function(){ joinOnce(tries - 1); }, 4000); else screens("login");
+        });
+      }
+      joinOnce(2);
+      return;
+    }
     if(OWNER_ENTRY){
-      if(role === "owner"){ screens("home"); brandUp(); }
+      if(role === "owner"){
+        // He is the owner: leave the /owner door in the address so a reload of a room he
+        // opened from «المحفوظات» lands back in that room instead of the home screen.
+        try{ history.replaceState(null, "", "/" + (location.hash || "")); }catch(e){}
+        if(mh){ enterRoom(mh[1].toUpperCase(), "host", null); }
+        else {
+          var hv = savedRoom();
+          if(hv && hv.role === "host") enterRoom(hv.code, "host", hv.invite || null);
+          else { screens("home"); brandUp(); }
+        }
+      }
       else { screens("login"); }
       return;
     }
-    if(mr){
-      var code = mr[1].toUpperCase(), inv = mr[2];
-      api("/api/rooms/"+code+"/join", {method:"POST", body:JSON.stringify({invite:inv})}).then(function(j){
-        if(j.status===200) enterRoom(code, "guest", inv); else screens("login");
-      });
+    var sv = savedRoom();
+    if(role==="owner"){
+      if(mh){ enterRoom(mh[1].toUpperCase(), "host", null); }
+      else if(sv && sv.role === "host"){ enterRoom(sv.code, "host", sv.invite || null); }
+      else { screens("home"); brandUp(); }
+      return;
     }
-    else if(mh && role==="owner"){ enterRoom(mh[1].toUpperCase(), "host", null); }
-    else if(role==="owner"){ screens("home"); }
-    else if(role==="guest" && r.body.code){ enterRoom(r.body.code, "guest", null); }
-    else { screens("login"); }
+    if(role==="guest" && r.body.code){ enterRoom(r.body.code, "guest", (sv && sv.invite) || null); return; }
+    // Her phone reloaded the page and the invite fell out of the address: rejoin the room she
+    // was in, with the invite we kept, instead of showing her the owner's password screen.
+    if(sv && sv.role === "guest" && sv.invite){
+      api("/api/rooms/" + sv.code + "/join", {method:"POST", body:JSON.stringify({invite:sv.invite})}).then(function(j){
+        if(j.status === 200) enterRoom(sv.code, "guest", sv.invite);
+        else { clearSavedRoom(); screens("login"); }
+      }).catch(function(){ screens("login"); });
+      return;
+    }
+    screens("login");
   }).catch(function(){ screens("login"); });
 
   var MY_BUILD = (document.querySelector('meta[name="wp-build"]') || {}).content || "";
@@ -1536,6 +1654,7 @@
     api("/api/rooms/" + S.code + "/ping", { method:"POST", body: JSON.stringify({ id: MYID }) }).then(function(r){
       if(r.status !== 200) return;
       var b = r.body || {};
+      if(!S.roomSavedAt || Date.now() - S.roomSavedAt > 60000){ S.roomSavedAt = Date.now(); saveRoom(S.code, S.role, S.invite); }
       S.people = b.people || [];
       var c = document.getElementById("liveCount");
       if(c) c.textContent = String(b.count || 0);
@@ -1567,20 +1686,27 @@
     if(e.target && (e.target.id === "btnClosePeople" || e.target.id === "peopleBackdrop")) closePeople();
     if(e.target && e.target.id === "linkBackdrop") closeLinkSheet();
   });
-  document.addEventListener("visibilitychange", function(){ if(!document.hidden) pingPresence(); });
-  window.addEventListener("pagehide", function(){
+  // Switching to WhatsApp to write a message is not leaving the room. The page used to mark
+  // itself gone on pagehide (so the other side saw «1 متصل» at once) and to publish the film as
+  // paused (so her film stopped while he typed). Both are gone: the seat is kept, and the room
+  // only lets go of someone the server has not heard from for two minutes.
+  function backInTheRoom(){
+    if(!S.code) return;
+    pingPresence();
+    // A phone pauses a hidden video, and a reloaded page starts paused. Put it back the way it
+    // was: the guest re-syncs to the host, and the host carries on where he was.
     try{
-      if(S.role === "host" && S.code && S.src && S.src.kind !== "stream"){
-        var body = JSON.stringify({ src: S.src, t: nowT(), playing: false });
-        fetch("/api/rooms/" + S.code + "/state", { method:"POST", keepalive:true, credentials:"same-origin",
-          headers:{ "content-type":"application/json" }, body: body });
-      }
+      if(S.role === "guest"){ S.lastStateAt = 0; }
+      else if(S.wantPlaying && S.src && video && video.paused){ video.play().catch(function(){}); }
     }catch(e){}
-
+  }
+  document.addEventListener("visibilitychange", function(){ if(!document.hidden) setTimeout(backInTheRoom, 250); });
+  window.addEventListener("pageshow", function(){ setTimeout(backInTheRoom, 300); });
+  window.addEventListener("pagehide", function(){
     try{
       if(!S.code) return;
       fetch("/api/rooms/" + S.code + "/ping", { method:"POST", keepalive:true, credentials:"same-origin",
-        headers:{ "content-type":"application/json" }, body: JSON.stringify({ id: MYID, leave:true }) });
+        headers:{ "content-type":"application/json" }, body: JSON.stringify({ id: MYID }) });
     }catch(e){}
   });
   // ---- theme (night = black, day = white) ----
