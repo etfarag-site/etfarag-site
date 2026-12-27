@@ -2,10 +2,22 @@ name = "etfarag"
 main = "worker.js"
 compatibility_date = "2026-01-01"
 
+[vars]
+GH_REPO = "etfarag-site/etfarag-media"
+GH_TAG = "films"
+
 [[durable_objects.bindings]]
 name = "ROOMS_DO"
 class_name = "Room"
 
+[[durable_objects.bindings]]
+name = "INDEX_DO"
+class_name = "Index"
+
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["Room"]
+
+[[migrations]]
+tag = "v2"
+new_sqlite_classes = ["Index"]
