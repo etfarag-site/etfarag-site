@@ -147,7 +147,7 @@ async function handle(event, store) {
         code: room.code, updatedAt: room.updatedAt,
         first: (room.messages && room.messages[0] && room.messages[0].at) || room.createdAt,
         count: (room.messages || []).length,
-        last: last ? (last.kind === "voice" ? "🎤 فويس نوت" : String(last.text || "").slice(0, 80)) : "",
+        last: last ? (last.kind === "voice" ? "فويس نوت" : String(last.text || "").slice(0, 80)) : "",
         who: last ? last.who : ""
       };
       const at = arr.findIndex(function (x) { return x && x.code === room.code; });

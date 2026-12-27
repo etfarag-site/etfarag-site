@@ -246,7 +246,7 @@ async function archiveRoom(code) {
     const entry = {
       code: code, updatedAt: rec.updatedAt, count: j.messages.length,
       first: j.messages[0] ? j.messages[0].at : rec.updatedAt,
-      last: last ? (last.kind === "voice" ? "🎤 فويس نوت" : String(last.text || "").slice(0, 80)) : "",
+      last: last ? (last.kind === "voice" ? "فويس نوت" : String(last.text || "").slice(0, 80)) : "",
       who: last ? last.who : ""
     };
     const at = list.findIndex((x) => x && x.code === code);
