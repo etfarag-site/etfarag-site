@@ -240,9 +240,15 @@ export class Room {
 
     if (step === "chat") {
       if (request.method === "POST") {
+        const kind = body.kind === "voice" ? "voice" : "text";
         const text = String(body.text || "").slice(0, 500);
-        if (!text) return json(400, { error: "empty" });
+        if (kind === "text" && !text) return json(400, { error: "empty" });
         const msg = { id: ++room.seq, who: ownerOK(s) ? "host" : "guest", text: text, at: Date.now() };
+        if (kind === "voice") {
+          msg.kind = "voice";
+          msg.audio = String(body.audio || "").slice(0, 200);
+          msg.dur = Math.max(0, Math.round(Number(body.dur) || 0));
+        }
         const rid = Number(body.replyTo || 0);
         if (rid) {
           const orig = (room.messages || []).find(x => x.id === rid);

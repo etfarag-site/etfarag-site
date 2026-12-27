@@ -188,6 +188,79 @@ async function ghFilmMetaSet(fid, info) {
   } catch (e) { console.error("film meta write failed", e && e.message); }
 }
 
+async function ghContentsGetB64(p) {
+  try {
+    const r = await fetch(`https://api.github.com/repos/${GH_REPO}/contents/${p}`, {
+      headers: { authorization: "token " + GH_TOKEN, accept: "application/vnd.github+json", "user-agent": "etfarag" }
+    });
+    if (r.status !== 200) return null;
+    const j = await r.json();
+    return { sha: j.sha, b64: String(j.content || "").replace(/\s+/g, "") };
+  } catch (e) { return null; }
+}
+async function ghContentsGet(p) {
+  const g = await ghContentsGetB64(p);
+  if (!g) return null;
+  return { sha: g.sha, text: Buffer.from(g.b64, "base64").toString("utf8") };
+}
+async function ghContentsPutB64(p, b64, sha, msg) {
+  try {
+    const body = { message: msg || ("update " + p), content: b64 };
+    if (sha) body.sha = sha;
+    const r = await fetch(`https://api.github.com/repos/${GH_REPO}/contents/${p}`, {
+      method: "PUT",
+      headers: { authorization: "token " + GH_TOKEN, accept: "application/vnd.github+json", "user-agent": "etfarag", "content-type": "application/json" },
+      body: JSON.stringify(body)
+    });
+    if (!r.ok) return null;
+    const j = await r.json().catch(() => null);
+    return (j && j.content && j.content.sha) || null;
+  } catch (e) { return null; }
+}
+async function ghContentsPut(p, text, sha, msg) {
+  return ghContentsPutB64(p, Buffer.from(text, "utf8").toString("base64"), sha, msg);
+}
+
+/* ---------- the room log ----------
+   The rooms live in memory, so a restart would take the chat with it. Every room's chat is
+   copied to the private store as archive/<CODE>.json, and archive/index.json lists them, so
+   the owner can open the home screen and see every room he ever had, with what was said and
+   when. Writes are debounced: a burst of messages costs one commit. */
+const ARCH_SHA = new Map();
+const ARCH_TIMER = new Map();
+async function archiveRoom(code) {
+  try {
+    const u = new URL("http://local/api/rooms/" + code + "/chat?since=0");
+    const r = await worker.fetch(new Request(u.toString(), { headers: { cookie: mintOwnerCookie() } }), env);
+    if (r.status !== 200) return;
+    const j = await r.json().catch(() => null);
+    if (!j || !Array.isArray(j.messages)) return;
+    const rec = { code: code, updatedAt: Date.now(), messages: j.messages };
+    const sha = await ghContentsPut("archive/" + code + ".json", JSON.stringify(rec), ARCH_SHA.get(code), "room log " + code);
+    if (sha) ARCH_SHA.set(code, sha);
+    const idx = await ghContentsGet("archive/index.json");
+    let list = [];
+    try { list = idx ? JSON.parse(idx.text) : []; } catch (e) { list = []; }
+    if (!Array.isArray(list)) list = [];
+    const last = j.messages[j.messages.length - 1];
+    const entry = {
+      code: code, updatedAt: rec.updatedAt, count: j.messages.length,
+      first: j.messages[0] ? j.messages[0].at : rec.updatedAt,
+      last: last ? (last.kind === "voice" ? "🎤 فويس نوت" : String(last.text || "").slice(0, 80)) : "",
+      who: last ? last.who : ""
+    };
+    const at = list.findIndex((x) => x && x.code === code);
+    if (at >= 0) list[at] = entry; else list.push(entry);
+    list.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+    await ghContentsPut("archive/index.json", JSON.stringify(list.slice(0, 300)), idx && idx.sha, "room log index");
+  } catch (e) {}
+}
+function scheduleArchive(code) {
+  if (!code) return;
+  clearTimeout(ARCH_TIMER.get(code));
+  ARCH_TIMER.set(code, setTimeout(() => { archiveRoom(code); }, 1200));
+}
+
 async function ghAssets() {
   const out = [];
   const rid = await ghRelease();
@@ -911,7 +984,96 @@ const server = http.createServer(async (req, res) => {
       return pipeline(Readable.fromWeb(first.body), res).catch(() => { try { res.end(); } catch (e) {} });
     }
 
+    // ---- voice notes ----
+    // A voice note is a few hundred kilobytes: it is kept on disk for playback and copied to
+    // the private store so it is still there after a restart. The message itself is written by
+    // the same room chat code, with the sender's own cookie, so the guest can send one too.
+    const mVoice = pathname.match(/^\/api\/rooms\/([A-Z0-9]{4,8})\/voice$/);
+    if (mVoice && req.method === "POST") {
+      const code = mVoice[1];
+      const chunks = [];
+      let size = 0, big = false;
+      await new Promise((resolve) => {
+        req.on("data", (c) => {
+          size += c.length;
+          if (size > 6 * 1024 * 1024) { big = true; try { req.destroy(); } catch (e) {} resolve(); return; }
+          chunks.push(c);
+        });
+        req.on("end", resolve);
+        req.on("error", resolve);
+      });
+      if (big) return jsonOut(res, 413, { error: "too_big" });
+      const buf = Buffer.concat(chunks);
+      if (!buf.length) return jsonOut(res, 400, { error: "empty" });
+      const dur = Math.max(0, Math.round(Number(url.searchParams.get("dur") || 0)));
+      const name = code + "__" + Date.now().toString(36) + ".webm";
+      const dir = path.join(DATA_DIR, "voice");
+      fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(path.join(dir, name), buf);
+      ghContentsPutB64("voice/" + name, buf.toString("base64"), null, "voice note " + name).catch(() => {});
+      const post = await worker.fetch(new Request("http://local/api/rooms/" + code + "/chat", {
+        method: "POST",
+        headers: { "content-type": "application/json", cookie: headers.cookie || "" },
+        body: JSON.stringify({ kind: "voice", text: "", audio: "/api/voice/" + name, dur: dur })
+      }), env);
+      const txt = await post.text();
+      if (post.status === 200) scheduleArchive(code);
+      res.writeHead(post.status, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });
+      return res.end(txt);
+    }
+    const gVoice = pathname.match(/^\/api\/voice\/([A-Z0-9]{4,8}__[a-z0-9]+\.webm)$/);
+    if (gVoice && req.method === "GET") {
+      const name = gVoice[1];
+      const me = await worker.fetch(new Request(url.replace(pathname, "/api/me"), { headers }), env);
+      const mj = await me.json().catch(() => ({}));
+      const ok = mj.role === "owner" || (mj.role === "guest" && mj.code && String(mj.code).toUpperCase() === name.split("__")[0]);
+      if (!ok) return jsonOut(res, 403, { error: "forbidden" });
+      const fp = path.join(DATA_DIR, "voice", name);
+      let data = null;
+      try { data = fs.readFileSync(fp); } catch (e) {}
+      if (!data) {
+        const g = await ghContentsGetB64("voice/" + name);
+        if (!g) return jsonOut(res, 404, { error: "gone" });
+        data = Buffer.from(g.b64, "base64");
+        try { fs.mkdirSync(path.join(DATA_DIR, "voice"), { recursive: true }); fs.writeFileSync(fp, data); } catch (e) {}
+      }
+      res.writeHead(200, { "content-type": "audio/webm", "content-length": data.length, "cache-control": "private, max-age=86400" });
+      return res.end(req.method === "HEAD" ? undefined : data);
+    }
+
+    // ---- the room log, for the owner only ----
+    if (pathname === "/api/archive" && req.method === "GET") {
+      const me = await worker.fetch(new Request(url.replace(pathname, "/api/me"), { headers }), env);
+      const mj = await me.json().catch(() => ({}));
+      if (mj.role !== "owner") return jsonOut(res, 403, { error: "owner_only" });
+      const idx = await ghContentsGet("archive/index.json");
+      let list = [];
+      try { list = idx ? JSON.parse(idx.text) : []; } catch (e) { list = []; }
+      if (!Array.isArray(list)) list = [];
+      return jsonOut(res, 200, { rooms: list });
+    }
+    const mArch = pathname.match(/^\/api\/archive\/([A-Z0-9]{4,8})$/);
+    if (mArch && req.method === "GET") {
+      const me = await worker.fetch(new Request(url.replace(pathname, "/api/me"), { headers }), env);
+      const mj = await me.json().catch(() => ({}));
+      if (mj.role !== "owner") return jsonOut(res, 403, { error: "owner_only" });
+      const g = await ghContentsGet("archive/" + mArch[1] + ".json");
+      if (!g) return jsonOut(res, 404, { error: "no_log" });
+      res.writeHead(200, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });
+      return res.end(g.text);
+    }
+
     const resp = await worker.fetch(r, env);
+
+    // Every write to a room refreshes its log.
+    const mRoomWrite = pathname.match(/^\/api\/rooms\/([A-Z0-9]{4,8})\/(chat|del|react|state)$/);
+    if (mRoomWrite && req.method === "POST" && resp.status === 200) scheduleArchive(mRoomWrite[1]);
+    if (pathname === "/api/rooms" && req.method === "POST" && resp.status === 201) {
+      const txt = await resp.text();
+      try { const j = JSON.parse(txt); if (j && j.code) scheduleArchive(j.code); } catch (e) {}
+      res.writeHead(201, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });
+      return res.end(txt);
+    }
 
     if (pathname === "/" && resp.status === 200 && req.method === "GET") {
       let page = await resp.text();

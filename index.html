@@ -144,6 +144,13 @@
     header{margin:2px 0 8px}
     .codebar{padding:7px 10px}
   }
+
+  .callbox{position:fixed;inset:auto 10px 10px 10px;z-index:70;background:#0d0d0d;border:1px solid rgba(255,255,255,.16);border-radius:16px;padding:10px;display:flex;flex-direction:column;gap:8px;box-shadow:0 12px 40px rgba(0,0,0,.6)}
+  .callwho{font-size:13px;color:#dcdcdc}
+  .callbox video{width:100%;max-height:38vh;border-radius:12px;background:#000}
+  .callrow{display:flex;gap:8px;justify-content:flex-end}
+  #btnMic.recording{background:#7a1d1d;color:#fff;border-color:#a33}
+  .msg audio{width:100%;margin-top:4px}
 </style>
 </head>
 <body>
@@ -174,6 +181,7 @@
         <button class="btn primary" id="btnCreate">اعمل غرفة جديدة</button>
         <button class="btn ghost" id="btnJoinOpen">عندي لينك دعوة</button>
         <button class="btn ghost" id="btnFilmsHome">المحفوظات</button>
+        <button class="btn ghost" id="btnArchive">سجل الغرف</button>
       </div>
       <div id="joinBox" class="hidden" style="margin-top:14px">
         <input class="field" id="codeInput" placeholder="الصق لينك الدعوة هنا" style="font-size:14px">
@@ -196,6 +204,8 @@
         <button class="btn ghost small hidden" id="btnFilmLink" title="لينك الفيلم">لينك الفيلم</button>
         <button class="btn ghost small hidden" id="btnFilms" title="الفيلم المحفوظة">المحفوظات</button>
         <button class="btn ghost small hidden" id="btnHomeRoom" title="الرئيسية">الرئيسية</button>
+        <button class="btn ghost small" id="btnCall" type="button" title="مكالمة صوت">كول</button>
+        <button class="btn ghost small" id="btnVideoCall" type="button" title="مكالمة فيديو">فيديو</button>
       </div>
     </div>
 
@@ -226,6 +236,7 @@
         <button type="button" id="replyCancel" aria-label="الغاء">&#215;</button>
       </div>
       <div class="send">
+        <button class="btn ghost small" id="btnMic" type="button" title="فويس نوت" aria-label="فويس نوت">🎤</button>
         <input class="field" id="chatInput" placeholder="اكتب رسالة">
         <button class="btn primary" id="btnSend">ابعت</button>
       </div>
@@ -270,6 +281,25 @@
     </div>
     <p class="hint">كل فيلم رفعته محفوظ عندنا. دوس «شغّله» يفتح في أوضة جديدة، أو «لينك» تاخد اللينك بتاعه.</p>
     <div id="filmsList" class="filmsList"></div>
+  </div>
+
+  <div id="archBackdrop" class="backdrop hidden"></div>
+  <div id="archSheet" class="sheet hidden">
+    <div class="sheetHead">
+      <strong style="font-size:15px">سجل الغرف</strong>
+      <button class="btn ghost small" id="btnCloseArch" type="button">قفل</button>
+    </div>
+    <p class="hint">كل أوضة فتحتها محفوظة هنا: كلامها وتاريخها، حتى لو السيرفر عمل رستارت.</p>
+    <div id="archList" class="filmsList"></div>
+  </div>
+
+  <div id="callBox" class="callbox hidden">
+    <div id="callWho" class="callwho">مكالمة</div>
+    <video id="callVideo" class="hidden" playsinline autoplay></video>
+    <div class="callrow">
+      <button class="btn ghost small" id="btnCallMute" type="button">كتم</button>
+      <button class="btn primary small" id="btnCallEnd" type="button">اقفل</button>
+    </div>
   </div>
 
   <div id="linkBackdrop" class="backdrop hidden"></div>
@@ -389,7 +419,17 @@
         q.textContent=(m.reply.who==="host"?"صاحب الغرفة":"ضيف")+": "+m.reply.text;
         d.appendChild(q);
       }
-      d.appendChild(document.createTextNode(m.text));
+      if(m.kind === "voice" && m.audio){
+        var au = document.createElement("audio");
+        au.controls = true; au.preload = "none"; au.src = m.audio;
+        d.appendChild(au);
+        var dl = document.createElement("div"); dl.className = "muted";
+        dl.style.fontSize = "11px";
+        dl.textContent = "فويس نوت" + (m.dur ? " · " + m.dur + " ثانية" : "");
+        d.appendChild(dl);
+      } else {
+        d.appendChild(document.createTextNode(m.text));
+      }
       var bar=document.createElement("div"); bar.className="reacts";
       var reacts=m.reacts||{};
       Object.keys(reacts).forEach(function(e){
@@ -804,7 +844,7 @@
       var fresh = {};
       (b.messages||[]).forEach(function(m){
         var mine = (m.who==="host" && S.role==="host") || (m.who==="guest" && S.role==="guest");
-        fresh[m.id] = {id:m.id, who:(m.who==="host"?"صاحب الغرفة":"ضيف"), rawWho:m.who, text:m.text, mine:mine, reacts:(m.reacts||{}), reply:m.reply||null};
+        fresh[m.id] = {id:m.id, who:(m.who==="host"?"صاحب الغرفة":"ضيف"), rawWho:m.who, text:m.text, mine:mine, reacts:(m.reacts||{}), reply:m.reply||null, kind:m.kind||"text", audio:m.audio||null, dur:m.dur||0};
       });
       S.byId = fresh;
       if(b.seq) S.seq = Math.max(S.seq, b.seq);
@@ -920,6 +960,10 @@
     if(S.peer) return;
     if(S.role==="host"){
       var peer = new Peer(HOST_PREFIX + S.code, PEER_OPTS); S.peer = peer;
+      peer.on("call", function(call){
+        if(call.metadata && call.metadata.av){ incomingCall(call); return; }
+        try{ call.close(); }catch(e){}
+      });
       peer.on("connection", function(conn){
         conn.on("open", function(){
           S.guests[conn.peer] = conn;
@@ -938,7 +982,10 @@
     } else {
       var p2 = new Peer(PEER_OPTS); S.peer = p2;
       p2.on("open", function(){ S.conn = p2.connect(HOST_PREFIX + S.code, {reliable:true}); });
-      p2.on("call", function(call){ call.answer(); call.on("stream", function(s){ attachStream(s); }); });
+      p2.on("call", function(call){
+        if(call.metadata && call.metadata.av){ incomingCall(call); return; }
+        call.answer(); call.on("stream", function(s){ attachStream(s); });
+      });
     }
   }
 
@@ -1179,6 +1226,186 @@
     }
     start();
   }
+
+
+  /* ---------- فويس نوت في الشات ---------- */
+  var recMr = null, recChunks = [], recAt = 0, recStream = null;
+  function micBtn(){ return document.getElementById("btnMic"); }
+  function paintMic(on){
+    var b = micBtn(); if(!b) return;
+    b.classList.toggle("recording", !!on);
+    b.textContent = on ? "■" : "🎤";
+  }
+  function startRec(){
+    if(!S.code) return;
+    if(!navigator.mediaDevices || !window.MediaRecorder){ toast("المتصفح ده مش بيسجل صوت"); return; }
+    navigator.mediaDevices.getUserMedia({audio:true}).then(function(st){
+      recStream = st;
+      recChunks = []; recAt = Date.now();
+      var mr = new MediaRecorder(st);
+      recMr = mr;
+      mr.ondataavailable = function(e){ if(e.data && e.data.size) recChunks.push(e.data); };
+      mr.onstop = function(){ finishRec(); };
+      mr.start();
+      paintMic(true);
+      toast("بسجل… دوس ■ تاني لما تخلص");
+    }).catch(function(){ toast("لازم تسمح بالميكروفون"); });
+  }
+  function stopRec(){ try{ if(recMr && recMr.state === "recording") recMr.stop(); }catch(e){} }
+  function finishRec(){
+    var dur = Math.max(1, Math.round((Date.now() - recAt) / 1000));
+    try{ if(recStream) recStream.getTracks().forEach(function(t){ t.stop(); }); }catch(e){}
+    recStream = null; recMr = null;
+    paintMic(false);
+    var blob = new Blob(recChunks, {type:(recChunks[0] && recChunks[0].type) || "audio/webm"});
+    recChunks = [];
+    if(!blob.size){ toast("مفيش صوت في التسجيل"); return; }
+    fetch("/api/rooms/" + S.code + "/voice?dur=" + dur, {method:"POST", credentials:"same-origin", headers:{"content-type":"application/octet-stream"}, body: blob})
+      .then(function(r){ if(r.status !== 200) toast("مش قادر أبعت الفويس نوت"); fetchMessages(); })
+      .catch(function(){ toast("مش قادر أبعت الفويس نوت"); });
+  }
+  $("#btnMic").addEventListener("click", function(){ if(recMr) stopRec(); else startRec(); });
+
+  /* ---------- كول وفيديو كول ---------- */
+  var avCall = null, avStream = null, pendingCall = null, pendingMeta = null;
+  function otherPeerId(){
+    if(S.role === "host"){ var k = Object.keys(S.guests || {})[0]; return k || null; }
+    return HOST_PREFIX + S.code;
+  }
+  function callUI(opts){
+    var box = document.getElementById("callBox"), who = document.getElementById("callWho"),
+        v = document.getElementById("callVideo"), end = document.getElementById("btnCallEnd");
+    if(!box) return;
+    if(!opts || opts.hide){ box.classList.add("hidden"); return; }
+    box.classList.remove("hidden");
+    if(who) who.textContent = opts.label || "مكالمة";
+    if(v){ if(opts.video) v.classList.remove("hidden"); else v.classList.add("hidden"); }
+    var acc = document.getElementById("btnCallAccept");
+    if(opts.incoming && !acc){
+      acc = document.createElement("button");
+      acc.id = "btnCallAccept"; acc.type = "button"; acc.className = "btn primary small"; acc.textContent = "رد";
+      acc.onclick = function(){ answerCall(true); };
+      if(end && end.parentNode) end.parentNode.insertBefore(acc, end);
+    }
+    if(!opts.incoming && acc){ try{ acc.remove(); }catch(e){} }
+    if(end) end.textContent = opts.incoming ? "ارفض" : "اقفل";
+  }
+  function incomingCall(call){
+    if(avCall){ try{ call.close(); }catch(e){} return; }
+    pendingCall = call; pendingMeta = call.metadata || {};
+    callUI({label:"مكالمة واردة" + (pendingMeta.video ? " فيديو" : " صوت"), video:!!pendingMeta.video, incoming:true});
+  }
+  function wireCall(call, video, label){
+    avCall = call;
+    callUI({label: label || "في مكالمة", video: video});
+    call.on("stream", function(remote){
+      var v = document.getElementById("callVideo");
+      if(v && video){ try{ v.srcObject = remote; v.play().catch(function(){}); }catch(e){} }
+      callUI({label: video ? "مكالمة فيديو" : "مكالمة صوت", video: video});
+    });
+    call.on("close", function(){ endCall(); });
+    call.on("error", function(){ endCall(); });
+  }
+  function startCall(video){
+    if(!S.peer){ toast("لسه بيتوصل… جرّب تاني بعد لحظة"); return; }
+    var other = otherPeerId();
+    if(!other){ toast("مفيش حد متصل دلوقتي"); return; }
+    if(!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia){ toast("المتصفح ده مش بيدعم المكالمات"); return; }
+    navigator.mediaDevices.getUserMedia({audio:true, video:!!video}).then(function(st){
+      avStream = st;
+      var call = S.peer.call(other, st, {metadata:{av:true, video:!!video}});
+      wireCall(call, !!video, "بنتصل…");
+    }).catch(function(){ toast("لازم تسمح بالميكروفون" + (video ? " والكاميرا" : "")); });
+  }
+  function answerCall(accept){
+    var c = pendingCall, meta = pendingMeta || {};
+    pendingCall = null; pendingMeta = null;
+    if(!c) return;
+    if(!accept){ try{ c.close(); }catch(e){} callUI({hide:true}); return; }
+    navigator.mediaDevices.getUserMedia({audio:true, video:!!meta.video}).then(function(st){
+      avStream = st;
+      try{ c.answer(st); }catch(e){}
+      wireCall(c, !!meta.video, "في مكالمة");
+    }).catch(function(){ toast("مش قادر أفتح الميكروفون"); try{ c.close(); }catch(e){} callUI({hide:true}); });
+  }
+  function endCall(){
+    try{ if(avCall) avCall.close(); }catch(e){}
+    try{ if(avStream) avStream.getTracks().forEach(function(t){ t.stop(); }); }catch(e){}
+    avCall = null; avStream = null; pendingCall = null; pendingMeta = null;
+    var v = document.getElementById("callVideo"); if(v){ try{ v.srcObject = null; }catch(e){} }
+    callUI({hide:true});
+  }
+  $("#btnCall").addEventListener("click", function(){ startCall(false); });
+  $("#btnVideoCall").addEventListener("click", function(){ startCall(true); });
+  $("#btnCallEnd").addEventListener("click", function(){ if(pendingCall) answerCall(false); else endCall(); });
+  $("#btnCallMute").addEventListener("click", function(){
+    try{ if(avStream) avStream.getAudioTracks().forEach(function(t){ t.enabled = !t.enabled; }); }catch(e){}
+    this.textContent = (this.textContent === "كتم") ? "شغّل الصوت" : "كتم";
+  });
+
+  /* ---------- سجل الغرف (للمسؤول بس) ---------- */
+  function archDate(ms){
+    try{ return new Date(Number(ms)).toLocaleString("ar-EG", {day:"numeric", month:"long", hour:"2-digit", minute:"2-digit"}); }catch(e){ return ""; }
+  }
+  function openArchive(){
+    var sh = document.getElementById("archSheet"), bk = document.getElementById("archBackdrop");
+    if(sh) sh.classList.remove("hidden");
+    if(bk) bk.classList.remove("hidden");
+    var box = document.getElementById("archList");
+    if(box) box.innerHTML = '<p class="hint">بجيب السجل…</p>';
+    api("/api/archive").then(function(r){
+      var d = (r && r.body) || {};
+      if(r.status !== 200 || !d.rooms){ if(box) box.innerHTML = '<p class="hint">مش قادر أجيب السجل دلوقتي.</p>'; return; }
+      renderArchList(d.rooms);
+    }).catch(function(){ if(box) box.innerHTML = '<p class="hint">مش قادر أجيب السجل دلوقتي.</p>'; });
+  }
+  function closeArchive(){
+    var sh = document.getElementById("archSheet"), bk = document.getElementById("archBackdrop");
+    if(sh) sh.classList.add("hidden");
+    if(bk) bk.classList.add("hidden");
+  }
+  function renderArchList(rooms){
+    var box = document.getElementById("archList");
+    if(!box) return;
+    box.innerHTML = "";
+    if(!rooms.length){ box.innerHTML = '<p class="hint">لسه مفيش غرف متسجلة.</p>'; return; }
+    rooms.forEach(function(r){
+      var row = document.createElement("div"); row.className = "filmrow";
+      var t = document.createElement("div"); t.className = "filmname";
+      t.textContent = "أوضة " + r.code + " · " + archDate(r.updatedAt);
+      var sub = document.createElement("div"); sub.className = "muted"; sub.style.fontSize = "12px";
+      sub.textContent = (r.count || 0) + " رسالة" + (r.last ? " · آخر حاجة: " + r.last : "");
+      var b = document.createElement("button"); b.className = "btn ghost small"; b.type = "button"; b.textContent = "افتح";
+      b.onclick = function(){ openArchRoom(r.code); };
+      row.appendChild(t); row.appendChild(sub); row.appendChild(b);
+      box.appendChild(row);
+    });
+  }
+  function openArchRoom(code){
+    var box = document.getElementById("archList");
+    if(box) box.innerHTML = '<p class="hint">بفتح…</p>';
+    api("/api/archive/" + code).then(function(r){
+      var d = (r && r.body) || {};
+      if(r.status !== 200 || !d.messages){ if(box) box.innerHTML = '<p class="hint">مش قادر أفتح الغرفة دي.</p>'; return; }
+      if(!box) return;
+      box.innerHTML = "";
+      var back = document.createElement("button"); back.className = "btn ghost small"; back.type = "button"; back.textContent = "رجوع";
+      back.onclick = openArchive;
+      box.appendChild(back);
+      d.messages.forEach(function(m){
+        var line = document.createElement("div"); line.className = "msg";
+        var who = document.createElement("span"); who.className = "who";
+        who.textContent = (m.who === "host" ? "صاحب الغرفة" : "ضيف") + " · " + archDate(m.at);
+        line.appendChild(who);
+        line.appendChild(document.createTextNode(m.kind === "voice" ? "🎤 فويس نوت (" + (m.dur || 0) + " ثانية)" : String(m.text || "")));
+        box.appendChild(line);
+      });
+    }).catch(function(){ if(box) box.innerHTML = '<p class="hint">مش قادر أفتح الغرفة دي.</p>'; });
+  }
+  $("#btnArchive").addEventListener("click", openArchive);
+  document.addEventListener("click", function(e){
+    if(e.target && (e.target.id === "btnCloseArch" || e.target.id === "archBackdrop")) closeArchive();
+  });
 
   $("#btnSend").addEventListener("click", sendChat);
   $("#replyCancel").addEventListener("click", function(){ S.replyTo = null; showReplyBar(); });
