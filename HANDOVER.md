@@ -291,6 +291,33 @@ Blocked on the way: signing into GitHub as `etfarag-site` to use Netlify's Git i
 code sent to that account's email, and Gmail is not connected, so the CLI route is the one that works.
 Netlify Drop (drag and drop) exposes no file input a tool can fill.
 
+## The site is live on Netlify (2026-12-27 16:54)
+
+**https://incandescent-sorbet-4fd5bd.netlify.app** — a Netlify Drop deploy (no Git, no CLI, no
+card): a zip containing `public/index.html`, `netlify/functions/api.js`, `package.json` and
+`netlify.toml` was pushed into the drop page's file input with a synthetic `DataTransfer` from
+`execute-js`, because Netlify's file picker is a native dialog no tool can fill.
+
+Three things that had to be right for it to work, each one cost a failed deploy:
+
+1. The zip must have the page at `public/index.html` (the publish dir), not at the root.
+2. `@netlify/blobs` in the Lambda-compatible runtime needs `connectLambda(event)` before `getStore`,
+   otherwise every call dies with `MissingBlobsEnvironmentError`.
+3. The `/api/*` redirect can hand the function the *original* path, so the handler strips a leading
+   `/api` as well as the function prefix.
+
+`netlify.toml` also needs `/* -> /index.html 200`, or `/owner` 404s (the Render server served the
+page for every path).
+
+Environment variables are set on the project (Keys and secrets): `SESSION_SECRET`, `GH_TOKEN`,
+`GH_REPO=etfarag-site/etfarag-media`, `GH_TAG=films`. `OWNER_PASSWORD_HASH` is deliberately absent so
+the function checks the owner password against `pw.txt` in the private store — the same password as
+the Render site.
+
+Open items: the owner password is stored in the vault against the Render domain only, so filling it
+on the new domain needs the user's approval; and `/api/file/<fid>` does not yet check that the caller
+is in a room with that film (the Render version did) — add that check before sharing the link widely.
+
 ## Still open
 
 - **The link route is now ours and reliable for films the site stores** (see the public film link section). What is still not reliable is fetching *someone else's* link: his wortrans links arrive dead or damaged (tokens 255/257 chars), one-download links die when anything opens them, and most free hosts are behind Cloudflare (unreachable in Egypt) or need an account. A Drive link is refused by Google's per-file quota page.

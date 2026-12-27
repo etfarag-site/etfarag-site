@@ -124,7 +124,8 @@ async function ghFilmList() {
 
 /* store is injected so the same code runs on Netlify Blobs and in a local shim */
 async function handle(event, store) {
-  const path = (event.path || "").replace(/^\/\.netlify\/functions\/api/, "") || "/";
+  // The /api/* redirect can hand the function either the rewritten path or the original one.
+  const path = ((event.path || "").replace(/^\/.netlify\/functions\/api/, "").replace(/^\/api(?=\/|$)/, "")) || "/";
   const method = (event.httpMethod || "GET").toUpperCase();
   const qs = event.queryStringParameters || {};
   const s = session(event);
@@ -386,7 +387,10 @@ async function handle(event, store) {
 }
 
 exports.handler = async function (event) {
-  const { getStore } = require("@netlify/blobs");
+  const blobs = require("@netlify/blobs");
+  // The Lambda-compatible runtime hands the Blobs context in the event, not in the environment.
+  if (typeof blobs.connectLambda === "function") { try { blobs.connectLambda(event); } catch (e) {} }
+  const getStore = blobs.getStore;
   const store = getStore({ name: "watchparty", consistency: "strong" });
   return handle(event, {
     get: function (k) { return store.get(k, { type: "json" }); },
