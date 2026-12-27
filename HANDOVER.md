@@ -267,6 +267,30 @@ the env vars), set `SESSION_SECRET`, `GH_TOKEN`, `GH_REPO`, `GH_TAG`, then verif
 proxy for outside links (`/api/media`), `/api/resolve`, and `/api/build`. Replaying saved films
 works through `use-film` + `file/<fid>`.
 
+### Deploy runbook for the Netlify move (next run starts here)
+
+1. `cd /workspace/tools && npm install netlify-cli --prefix /workspace/tools --ignore-scripts --no-audit --no-fund`.
+   The install needs more than one 120-second call; the npm cache makes each retry faster. Do not
+   `npm i -g` (no permission).
+2. `/workspace/tools/node_modules/.bin/netlify login` prints a URL. Open it in the cloud browser
+   (the Netlify dashboard is already signed in on config-a), click Authorize, and the CLI gets the
+   token itself, so no secret is ever typed anywhere.
+3. From `/workspace/etfarag`: `netlify deploy --build --prod` with `netlify.toml` as it is
+   (`publish = "public"`, `functions = "netlify/functions"`, the `/api/*` redirect). `public/index.html`
+   must be the current `index.html` (copy it before deploying; the repo keeps them in step).
+4. Set the environment variables on the site: `SESSION_SECRET` (any long random string),
+   `GH_TOKEN` (the etfarag-site deploy token, the same one used for `git push`), `GH_REPO`
+   (`etfarag-site/etfarag-media`), `GH_TAG` (`films`). `OWNER_PASSWORD_HASH` is optional: without it
+   the function verifies the owner password against `pw.txt` in the private store, which is what
+   keeps the existing password working.
+5. Verify: owner login with the existing password, a room, a guest joining by invite, a text message
+   each way, a voice note from each side, presence showing 2, a saved film playing from «المحفوظات»,
+   and «سجل الغرف» listing the room. Two cloud browsers at 390x844.
+
+Blocked on the way: signing into GitHub as `etfarag-site` to use Netlify's Git import needs a device
+code sent to that account's email, and Gmail is not connected, so the CLI route is the one that works.
+Netlify Drop (drag and drop) exposes no file input a tool can fill.
+
 ## Still open
 
 - **The link route is now ours and reliable for films the site stores** (see the public film link section). What is still not reliable is fetching *someone else's* link: his wortrans links arrive dead or damaged (tokens 255/257 chars), one-download links die when anything opens them, and most free hosts are behind Cloudflare (unreachable in Egypt) or need an account. A Drive link is refused by Google's per-file quota page.
