@@ -391,7 +391,12 @@ exports.handler = async function (event) {
   // The Lambda-compatible runtime hands the Blobs context in the event, not in the environment.
   if (typeof blobs.connectLambda === "function") { try { blobs.connectLambda(event); } catch (e) {} }
   const getStore = blobs.getStore;
-  const store = getStore({ name: "watchparty", consistency: "strong" });
+  // Strong consistency needs the site's own Blobs credentials. When they are present the store
+  // talks to the API directly (reads are immediately consistent); otherwise it falls back to the
+  // runtime's store, which is only eventually consistent.
+  const store = process.env.NETLIFY_TOKEN
+    ? getStore({ name: "watchparty", siteID: process.env.NETLIFY_SITE_ID, token: process.env.NETLIFY_TOKEN })
+    : getStore({ name: "watchparty" });
   return handle(event, {
     get: function (k) { return store.get(k, { type: "json" }); },
     set: function (k, v) { return store.setJSON(k, v); },

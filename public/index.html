@@ -151,6 +151,11 @@
   .callrow{display:flex;gap:8px;justify-content:flex-end}
   #btnMic.recording{background:#7a1d1d;color:#fff;border-color:#a33}
   .msg audio{width:100%;margin-top:4px}
+
+  /* The hosting badge sits over the message box on a phone, and the keyboard opens on top of it.
+     Lift it clear of the input row and leave room at the bottom of the page. */
+  #nl-badge-frame{ bottom: 96px !important; right: 12px !important; }
+  body{ padding-bottom: calc(96px + env(safe-area-inset-bottom, 0px)); }
 </style>
 </head>
 <body>
