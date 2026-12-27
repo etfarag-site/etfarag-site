@@ -238,6 +238,35 @@ A watch of the long film now costs 192 MB per viewer instead of 344. The remaini
 under 60 MB and were left alone. Anything still on the Render instance's own disk (`.data/uploads`)
 is lost with the restart; the durable copies are the release assets.
 
+## Moving to Netlify (in progress, 2026-12-27)
+
+Render is suspended for bandwidth, so the site is being moved to Netlify's free plan (100 GB a month,
+functions, Blobs, no card). The function `netlify/functions/api.js` is the whole server now; it was
+already there with rooms, join, state, chat and react, and this pass added the rest:
+
+* `ping` presence (two-minute window, kept in the room object), `invite`, `del`.
+* `voice` upload (base64 body, stored in Blobs as `voice:<name>`) and `voice` serving with the same
+  rule as before: the owner, or a guest whose own room is that code.
+* `films` and `use-film`, plus `file/<fid>` which serves the film from the private media repo in
+  4 MB ranges with the token on the server. A function cannot stream a 200 MB film in one response,
+  so the browser asks again as it plays; each response is a correct 206 with content-range.
+* `archive` and `archive/<code>` (owner only), backed by an `archive:index` key that every room
+  write refreshes.
+* Owner login accepts the same password as Render: scrypt if `OWNER_PASSWORD_HASH` is set, otherwise
+  the `<salt>:<pbkdf2>` hash in `pw.txt` in the private store, verified exactly as `server-node.mjs`
+  does it.
+
+Everything above was exercised with the local adapter harness (`handle()` against a Blobs-shaped
+store): login, room, join, ping from both sides, a voice note from the guest, voice playback, the
+archive list and room, the archive refusing a guest, and `use-film`.
+
+**Still to do before it can be handed over:** deploy it (Netlify dashboard, the account is signed in;
+`netlify deploy` via `netlify login` is the cleanest way because the zip needs `@netlify/blobs` and
+the env vars), set `SESSION_SECRET`, `GH_TOKEN`, `GH_REPO`, `GH_TAG`, then verify in two browsers.
+**Not ported yet:** uploading a *new* film from the phone (`/upload/init|part|done`), the media
+proxy for outside links (`/api/media`), `/api/resolve`, and `/api/build`. Replaying saved films
+works through `use-film` + `file/<fid>`.
+
 ## Still open
 
 - **The link route is now ours and reliable for films the site stores** (see the public film link section). What is still not reliable is fetching *someone else's* link: his wortrans links arrive dead or damaged (tokens 255/257 chars), one-download links die when anything opens them, and most free hosts are behind Cloudflare (unreachable in Egypt) or need an account. A Drive link is refused by Google's per-file quota page.
