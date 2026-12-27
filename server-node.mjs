@@ -991,21 +991,12 @@ const server = http.createServer(async (req, res) => {
     const mVoice = pathname.match(/^\/api\/rooms\/([A-Z0-9]{4,8})\/voice$/);
     if (mVoice && req.method === "POST") {
       const code = mVoice[1];
-      const chunks = [];
-      let size = 0, big = false;
-      await new Promise((resolve) => {
-        req.on("data", (c) => {
-          size += c.length;
-          if (size > 6 * 1024 * 1024) { big = true; try { req.destroy(); } catch (e) {} resolve(); return; }
-          chunks.push(c);
-        });
-        req.on("end", resolve);
-        req.on("error", resolve);
-      });
-      if (big) return jsonOut(res, 413, { error: "too_big" });
-      const buf = Buffer.concat(chunks);
+      // The body was already read into `body` above (the same buffer the film pieces and the
+      // login use); reading the stream again here would wait for an end that already passed.
+      const buf = body || Buffer.alloc(0);
+      if (buf.length > 6 * 1024 * 1024) return jsonOut(res, 413, { error: "too_big" });
       if (!buf.length) return jsonOut(res, 400, { error: "empty" });
-      const dur = Math.max(0, Math.round(Number(url.searchParams.get("dur") || 0)));
+      const dur = Math.max(0, Math.round(Number(new URL(url).searchParams.get("dur") || 0)));
       const name = code + "__" + Date.now().toString(36) + ".webm";
       const dir = path.join(DATA_DIR, "voice");
       fs.mkdirSync(dir, { recursive: true });
