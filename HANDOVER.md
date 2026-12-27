@@ -216,6 +216,28 @@ one, and GitHub is not a candidate: `etfarag-site/etfarag-media` is **private**,
 fetch a release asset without a token. Cloudflare R2 (10 GB free, no egress charge) is the realistic
 free route; the site already has a Cloudflare account. Nothing was changed on the Render account.
 
+## The films were re-encoded smaller (2026-12-27)
+
+Render's free 5 GB ran out and the workspace is suspended until the month resets, so the films were
+re-encoded to spend less bandwidth. The four big assets in the `films` release of
+`etfarag-site/etfarag-media` were replaced in place (same asset names, so `ghFind` still resolves
+them) and `films.json` got the new size for `09gd4g14fj`:
+
+| film | before | after |
+| --- | --- | --- |
+| `7U8RY__j5cqswk5ep.mp4` (and its twin `PWMPU__woh257aqyl.mp4`) | 344 MB | 192 MB |
+| `6WTRA__09gd4g14fj.mp4` (and its twin `UQ9VA__aermqslp60.mp4`) | 295 MB | 162 MB |
+
+Each pair turned out to be the same film stored twice (identical first 2 MB and identical size), so
+one encode covered both names. Settings: `-vf scale=-2:480 -c:v libx264 -preset ultrafast -crf 31
+-maxrate 700k -bufsize 1400k -c:a aac -b:a 64k`, about 700 kbps, encoded in two halves and joined
+with the concat demuxer (a single 38-minute pass does not fit in a short tool call). Duration is
+unchanged (2278 s and 1890 s). The uploaded bytes were checked against the local file by sha256.
+
+A watch of the long film now costs 192 MB per viewer instead of 344. The remaining films are all
+under 60 MB and were left alone. Anything still on the Render instance's own disk (`.data/uploads`)
+is lost with the restart; the durable copies are the release assets.
+
 ## Still open
 
 - **The link route is now ours and reliable for films the site stores** (see the public film link section). What is still not reliable is fetching *someone else's* link: his wortrans links arrive dead or damaged (tokens 255/257 chars), one-download links die when anything opens them, and most free hosts are behind Cloudflare (unreachable in Egypt) or need an account. A Drive link is refused by Google's per-file quota page.
