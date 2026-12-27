@@ -115,7 +115,7 @@ async function ghFilmList() {
   for (const a of assets) {
     const m = /^([A-Z0-9]{4,8})__([a-z0-9]+\.mp4)$/.exec(a.name || "");
     if (!m) continue;
-    films.push({ fid: m[2], code: m[1], size: a.size, id: a.id, name: a.name });
+    films.push({ fid: m[2].replace(/\.mp4$/, ""), code: m[1], size: a.size, id: a.id, name: a.name });
   }
   const seen = {};
   return films.filter(function (f) { if (seen[f.fid]) return false; seen[f.fid] = 1; return true; })
