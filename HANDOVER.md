@@ -179,6 +179,43 @@ Verified with two browsers at 390x844 in room DFNGS: guest hidden 95 s (with a p
 
 One limit that is not a bug: the free Render instance sleeps after about 15 minutes with no traffic and takes up to a minute to wake, and rooms live in memory, so a restart can leave a room without its film. The room itself comes back; press «شغّله» again and she is still in it. A paid instance removes the sleep.
 
+## Voice notes, calls, and the room log (built 2026-12-27, commits d715f09 and da2e37e, NOT deployed)
+
+The service was suspended by Render before these could go live (see the next section), so they are
+committed, locally tested, and waiting for a deploy.
+
+* **Voice notes.** A mic button beside the chat input records with MediaRecorder and POSTs the blob
+  to `/api/rooms/<CODE>/voice?dur=<seconds>`. The server keeps the bytes in `.data/voice/`, copies
+  them to the private store as `voice/<CODE>__<id>.webm`, and writes the message through the normal
+  chat code with the sender's own cookie, so a guest can send one. `/api/voice/<name>` serves it to
+  the owner, or to a guest whose own room is that code, and to nobody else (403 otherwise).
+* **Calls.** «كول» and «فيديو» in the room header. WebRTC through the same PeerJS peer the film
+  stream uses, tagged `metadata.av` so it is never confused with a film call. An incoming call
+  shows «رد / ارفض»; the caller and callee each need mic (and camera) permission. Untested against
+  a real second device.
+* **Room log.** `archive/<CODE>.json` and `archive/index.json` in the private media store, written
+  by the server 1.2 s after any chat/del/react/state write, and on room creation. `/api/archive`
+  and `/api/archive/<CODE>` are owner-only. The home screen has «سجل الغرف»: every room with its
+  code, date, message count and last line, and each opens to the full conversation with times.
+
+Local end-to-end test (server on a laptop, signed owner and guest cookies): voice note from the
+owner and from the guest both landed with the right author, the audio served 200 audio/webm to the
+owner and 403 to nobody, the log listed the room and returned its messages, and the guest got 403
+on the log. Two bugs were found and fixed that way: the voice route read the request body a second
+time and hung, and it read `dur` off a string instead of a URL.
+
+## The free bandwidth ran out and Render suspended the service (2026-12-27)
+
+Every request returns **503 "This service has been suspended by its owner"**. The Render workspace
+used its 5 GB of free monthly bandwidth. Films are streamed through the app server, so a 344 MB
+film watched once with some seeking spends a large part of the allowance; the page itself is tiny.
+
+Options, in order of effort: add a card to the workspace ($0.15/GB past the 5 GB), upgrade the
+workspace to Pro (25 GB included), or move film delivery off Render. The last one is the only free
+one, and GitHub is not a candidate: `etfarag-site/etfarag-media` is **private**, so a browser cannot
+fetch a release asset without a token. Cloudflare R2 (10 GB free, no egress charge) is the realistic
+free route; the site already has a Cloudflare account. Nothing was changed on the Render account.
+
 ## Still open
 
 - **The link route is now ours and reliable for films the site stores** (see the public film link section). What is still not reliable is fetching *someone else's* link: his wortrans links arrive dead or damaged (tokens 255/257 chars), one-download links die when anything opens them, and most free hosts are behind Cloudflare (unreachable in Egypt) or need an account. A Drive link is refused by Google's per-file quota page.
