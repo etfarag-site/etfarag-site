@@ -236,7 +236,7 @@
         <button type="button" id="replyCancel" aria-label="الغاء">&#215;</button>
       </div>
       <div class="send">
-        <button class="btn ghost small" id="btnMic" type="button" title="فويس نوت" aria-label="فويس نوت">🎤</button>
+        <button class="btn ghost small" id="btnMic" type="button" title="فويس نوت" aria-label="فويس نوت">فويس</button>
         <input class="field" id="chatInput" placeholder="اكتب رسالة">
         <button class="btn primary" id="btnSend">ابعت</button>
       </div>
@@ -1234,7 +1234,7 @@
   function paintMic(on){
     var b = micBtn(); if(!b) return;
     b.classList.toggle("recording", !!on);
-    b.textContent = on ? "■" : "🎤";
+    b.textContent = on ? "■ وقّف" : "فويس";
   }
   function startRec(){
     if(!S.code) return;
