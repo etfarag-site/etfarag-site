@@ -269,12 +269,12 @@ export class Room {
       if (!id) return json(400, { error: "bad_id" });
       this.presence = this.presence || {};
       if (body.leave) delete this.presence[id];
-      else this.presence[id] = { role: ownerOK(s) ? "host" : "guest", country: String(body.country || "").toUpperCase(), at: now };
+      else this.presence[id] = { role: ownerOK(s) ? "host" : "guest", country: String(body.country || "").toUpperCase(), pid: String(body.pid || "").slice(0, 64), at: now };
       const people = [];
       for (const k of Object.keys(this.presence)) {
         const v = this.presence[k];
         if (!v || now - v.at > 120000) { delete this.presence[k]; continue; }
-        people.push({ role: v.role, country: v.country || "" });
+        people.push({ role: v.role, country: v.country || "", pid: v.pid || "" });
       }
       people.sort(function(a, b){ return a.role === b.role ? 0 : (a.role === "host" ? -1 : 1); });
       return json(200, { count: people.length, people: people });

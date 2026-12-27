@@ -261,12 +261,12 @@ async function handle(event, store) {
     const now = Date.now();
     room.presence = room.presence || {};
     if (body.leave) delete room.presence[id];
-    else room.presence[id] = { role: ownerOK(s) ? "host" : "guest", country: String(body.country || "").toUpperCase(), at: now };
+    else room.presence[id] = { role: ownerOK(s) ? "host" : "guest", country: String(body.country || "").toUpperCase(), pid: String(body.pid || "").slice(0, 64), at: now };
     const people = [];
     Object.keys(room.presence).forEach(function (k) {
       const v = room.presence[k];
       if (!v || now - v.at > 120000) { delete room.presence[k]; return; }
-      people.push({ role: v.role, country: v.country || "" });
+      people.push({ role: v.role, country: v.country || "", pid: v.pid || "" });
     });
     await write(room);
     return reply(200, { count: people.length, people: people });

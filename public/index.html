@@ -134,9 +134,16 @@
     .send .field{font-size:16px}
     .foot{display:none}
     .chathead{display:none !important}
-    .codebar{gap:6px;padding:10px 12px}
-    .codebar .chip,.codebar .btn.small{font-size:12px;padding:5px 9px}
-    .code{font-size:19px;letter-spacing:3px}
+    /* A compact one-line toolbar leaves the screen to the film and the chat. */
+    .codebar{gap:5px;padding:7px 10px;margin-bottom:8px;border-radius:12px}
+    .codebar .chip,.codebar .btn.small{font-size:11px;padding:3px 8px;border-radius:999px;line-height:1.5}
+    .code{font-size:16px;letter-spacing:2px}
+    .codebar .muted{font-size:9.5px}
+    .playercard{padding:6px}
+    .videobox{max-height:38vh;border-radius:12px}
+    .chatcard{margin-top:8px}
+    .msgs{min-height:120px}
+    .send{padding-top:6px}
   }
   @media (max-width:760px) and (max-height:640px){
     .videobox{height:18vh;max-height:18vh;width:100%;aspect-ratio:auto}
@@ -156,6 +163,14 @@
      Lift it clear of the input row and leave room at the bottom of the page. */
   #nl-badge-frame{ bottom: 96px !important; right: 12px !important; }
   body{ padding-bottom: calc(96px + env(safe-area-inset-bottom, 0px)); }
+
+  .voice{display:flex;align-items:center;gap:9px;min-width:170px;margin-top:2px}
+  .vplay{flex:0 0 auto;width:34px;height:34px;border-radius:50%;border:0;background:#ffffff;color:#000;font-size:14px;line-height:1;display:flex;align-items:center;justify-content:center;cursor:pointer}
+  .vplay:active{transform:scale(.96)}
+  .vbody{flex:1 1 auto;display:flex;flex-direction:column;gap:5px}
+  .vbar{height:3px;border-radius:2px;background:rgba(255,255,255,.22);overflow:hidden}
+  .vfill{height:100%;width:0;background:#ffffff;border-radius:2px;transition:width .12s linear}
+  .vtime{font-size:11px;color:var(--dim);font-variant-numeric:tabular-nums}
 </style>
 </head>
 <body>
@@ -409,6 +424,47 @@
       return k+":"+m.text+":"+JSON.stringify(m.reacts||{});
     }).join("|");
   }
+  function fmtT(sec){
+    sec = Math.max(0, Math.round(sec || 0));
+    var m = Math.floor(sec / 60), r = sec % 60;
+    return m + ":" + (r < 10 ? "0" : "") + r;
+  }
+  function voiceBubble(m){
+    var wrap = document.createElement("div"); wrap.className = "voice";
+    var btn = document.createElement("button"); btn.type = "button"; btn.className = "vplay"; btn.textContent = "▶";
+    var body = document.createElement("div"); body.className = "vbody";
+    var bar = document.createElement("div"); bar.className = "vbar";
+    var fill = document.createElement("div"); fill.className = "vfill";
+    var time = document.createElement("div"); time.className = "vtime";
+    bar.appendChild(fill);
+    body.appendChild(bar); body.appendChild(time);
+    wrap.appendChild(btn); wrap.appendChild(body);
+    var au = null, total = Number(m.dur) || 0;
+    time.textContent = fmtT(total);
+    function paint(){
+      if(!au) return;
+      var d = au.duration && isFinite(au.duration) ? au.duration : total;
+      fill.style.width = (d ? Math.min(100, (au.currentTime / d) * 100) : 0) + "%";
+      time.textContent = fmtT(au.paused ? (au.currentTime || total) : au.currentTime);
+    }
+    btn.onclick = function(ev){
+      ev.stopPropagation();
+      if(!au){
+        au = new Audio(m.audio);
+        au.preload = "auto";
+        au.addEventListener("timeupdate", paint);
+        au.addEventListener("loadedmetadata", paint);
+        au.addEventListener("ended", function(){ btn.textContent = "▶"; fill.style.width = "0%"; time.textContent = fmtT(total); });
+      }
+      if(au.paused){
+        // one voice note at a time
+        Array.prototype.forEach.call(document.querySelectorAll("audio"), function(a){ try{ a.pause(); }catch(e){} });
+        au.play().then(function(){ btn.textContent = "❚❚"; }).catch(function(){ btn.textContent = "▶"; });
+      } else { au.pause(); btn.textContent = "▶"; }
+      paint();
+    };
+    return wrap;
+  }
   function renderMsgs(stay){
     var keepTop = stay ? msgs.scrollTop : 0;
     var nearBottom = (msgs.scrollHeight - msgs.scrollTop - msgs.clientHeight) < 40;
@@ -425,17 +481,12 @@
         d.appendChild(q);
       }
       if(m.kind === "voice" && m.audio){
-        var au = document.createElement("audio");
-        au.controls = true; au.preload = "none"; au.src = m.audio;
-        d.appendChild(au);
-        var dl = document.createElement("div"); dl.className = "muted";
-        dl.style.fontSize = "11px";
-        dl.textContent = "فويس نوت" + (m.dur ? " · " + m.dur + " ثانية" : "");
-        d.appendChild(dl);
+        d.appendChild(voiceBubble(m));
       } else {
         d.appendChild(document.createTextNode(m.text));
       }
       var bar=document.createElement("div"); bar.className="reacts";
+      if(m.kind === "voice"){ d.appendChild(bar); attachSwipe(d, id, m); msgs.appendChild(d); return; }
       var reacts=m.reacts||{};
       Object.keys(reacts).forEach(function(e){
         if(!reacts[e] || !reacts[e].length) return;
@@ -1274,7 +1325,15 @@
   /* ---------- كول وفيديو كول ---------- */
   var avCall = null, avStream = null, pendingCall = null, pendingMeta = null;
   function otherPeerId(){
-    if(S.role === "host"){ var k = Object.keys(S.guests || {})[0]; return k || null; }
+    if(S.role === "host"){
+      var k = Object.keys(S.guests || {})[0];
+      if(k) return k;
+      // The film link is one thing; a call only needs the other person's peer id, which they
+      // publish with their presence. Without this the button said "nobody is here" while the
+      // counter next to it said 2.
+      var g = (S.people || []).filter(function(pr){ return pr && pr.role === "guest" && pr.pid; })[0];
+      return g ? g.pid : null;
+    }
     return HOST_PREFIX + S.code;
   }
   function callUI(opts){
@@ -1311,27 +1370,45 @@
     call.on("close", function(){ endCall(); });
     call.on("error", function(){ endCall(); });
   }
+  function mediaErrText(e){
+    var n = (e && e.name) || "";
+    if(n === "NotAllowedError" || n === "SecurityError") return "الميكروفون مقفول للموقع ده. افتح الصلاحية من إعدادات المتصفح (أو من علامة القفل جنب اللينك) وجرّب تاني.";
+    if(n === "NotFoundError" || n === "OverconstrainedError") return "مفيش ميكروفون متاح على الجهاز ده.";
+    if(n === "NotReadableError" || n === "AbortError") return "الميكروفون مشغول بتطبيق تاني. اقفله وجرّب.";
+    return "مش قادر أفتح الميكروفون" + (n ? " (" + n + ")" : "") + ".";
+  }
+  function getMic(video){
+    if(!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return Promise.reject(new Error("unsupported"));
+    return navigator.mediaDevices.getUserMedia({ audio: true, video: !!video }).catch(function(e){
+      // A camera that is missing or busy should not stop the call: fall back to voice.
+      if(video) return navigator.mediaDevices.getUserMedia({ audio: true });
+      throw e;
+    });
+  }
   function startCall(video){
     if(!S.peer){ toast("لسه بيتوصل… جرّب تاني بعد لحظة"); return; }
     var other = otherPeerId();
-    if(!other){ toast("مفيش حد متصل دلوقتي"); return; }
+    if(!other){
+      toast(((S.people || []).length >= 2) ? "مش لاقي اتصال الطرف التاني… جرّب تاني بعد لحظة" : "مفيش حد متصل دلوقتي");
+      return;
+    }
     if(!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia){ toast("المتصفح ده مش بيدعم المكالمات"); return; }
-    navigator.mediaDevices.getUserMedia({audio:true, video:!!video}).then(function(st){
+    getMic(video).then(function(st){
       avStream = st;
       var call = S.peer.call(other, st, {metadata:{av:true, video:!!video}});
       wireCall(call, !!video, "بنتصل…");
-    }).catch(function(){ toast("لازم تسمح بالميكروفون" + (video ? " والكاميرا" : "")); });
+    }).catch(function(e){ toast(mediaErrText(e)); });
   }
   function answerCall(accept){
     var c = pendingCall, meta = pendingMeta || {};
     pendingCall = null; pendingMeta = null;
     if(!c) return;
     if(!accept){ try{ c.close(); }catch(e){} callUI({hide:true}); return; }
-    navigator.mediaDevices.getUserMedia({audio:true, video:!!meta.video}).then(function(st){
+    getMic(!!meta.video).then(function(st){
       avStream = st;
       try{ c.answer(st); }catch(e){}
       wireCall(c, !!meta.video, "في مكالمة");
-    }).catch(function(){ toast("مش قادر أفتح الميكروفون"); try{ c.close(); }catch(e){} callUI({hide:true}); });
+    }).catch(function(e){ toast(mediaErrText(e)); try{ c.close(); }catch(e2){} callUI({hide:true}); });
   }
   function endCall(){
     try{ if(avCall) avCall.close(); }catch(e){}
@@ -1883,7 +1960,7 @@
   var presenceTimer = null;
   function pingPresence(){
     if(!S.code) return;
-    api("/api/rooms/" + S.code + "/ping", { method:"POST", body: JSON.stringify({ id: MYID }) }).then(function(r){
+    api("/api/rooms/" + S.code + "/ping", { method:"POST", body: JSON.stringify({ id: MYID, pid: (S.peer && S.peer.id) || "" }) }).then(function(r){
       if(r.status !== 200) return;
       var b = r.body || {};
       if(!S.roomSavedAt || Date.now() - S.roomSavedAt > 60000){ S.roomSavedAt = Date.now(); saveRoom(S.code, S.role, S.invite); }
