@@ -1317,7 +1317,17 @@
     navigator.mediaDevices.getUserMedia({audio:true}).then(function(st){
       recStream = st;
       recChunks = []; recAt = Date.now();
-      var mr = new MediaRecorder(st);
+      // Record in whatever container this browser can actually produce: Android Chrome gives
+      // webm/opus, iPhone Safari gives mp4/aac. The server keeps the real type now, so the
+      // other phone plays it back with the right decoder instead of guessing.
+      var mtype = "";
+      try{
+        if(window.MediaRecorder && MediaRecorder.isTypeSupported){
+          var tries = ["audio/webm;codecs=opus", "audio/webm", "audio/mp4", "audio/mp4;codecs=mp4a.40.2"];
+          for(var ti = 0; ti < tries.length; ti++){ if(MediaRecorder.isTypeSupported(tries[ti])){ mtype = tries[ti]; break; } }
+        }
+      }catch(e){}
+      var mr = mtype ? new MediaRecorder(st, {mimeType:mtype}) : new MediaRecorder(st);
       recMr = mr;
       mr.ondataavailable = function(e){ if(e.data && e.data.size) recChunks.push(e.data); };
       mr.onstop = function(){ finishRec(); };
@@ -1335,7 +1345,7 @@
     var blob = new Blob(recChunks, {type:(recChunks[0] && recChunks[0].type) || "audio/webm"});
     recChunks = [];
     if(!blob.size){ toast("مفيش صوت في التسجيل"); return; }
-    fetch("/api/rooms/" + S.code + "/voice?dur=" + dur, {method:"POST", credentials:"same-origin", headers:{"content-type":"application/octet-stream"}, body: blob})
+    fetch("/api/rooms/" + S.code + "/voice?dur=" + dur + "&t=" + encodeURIComponent(blob.type || "audio/webm"), {method:"POST", credentials:"same-origin", headers:{"content-type":"application/octet-stream"}, body: blob})
       .then(function(r){ if(r.status !== 200) toast("مش قادر أبعت الفويس نوت"); fetchMessages(); })
       .catch(function(){ toast("مش قادر أبعت الفويس نوت"); });
   }

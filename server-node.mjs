@@ -997,7 +997,12 @@ const server = http.createServer(async (req, res) => {
       if (buf.length > 6 * 1024 * 1024) return jsonOut(res, 413, { error: "too_big" });
       if (!buf.length) return jsonOut(res, 400, { error: "empty" });
       const dur = Math.max(0, Math.round(Number(new URL(url).searchParams.get("dur") || 0)));
-      const name = code + "__" + Date.now().toString(36) + ".webm";
+      // Keep the container the phone actually recorded (iPhone gives mp4/aac, Android webm/opus),
+      // so the other side gets a content type it can decode.
+      const rawT = String(new URL(url).searchParams.get("t") || "").toLowerCase().split(";")[0].trim();
+      const vType = /^audio\/(webm|mp4|ogg|aac|mpeg)$/.test(rawT) ? rawT : "audio/webm";
+      const vExt = vType === "audio/mp4" ? ".mp4" : vType === "audio/ogg" ? ".ogg" : vType === "audio/aac" ? ".aac" : vType === "audio/mpeg" ? ".mp3" : ".webm";
+      const name = code + "__" + Date.now().toString(36) + vExt;
       const dir = path.join(DATA_DIR, "voice");
       fs.mkdirSync(dir, { recursive: true });
       fs.writeFileSync(path.join(dir, name), buf);
@@ -1012,7 +1017,7 @@ const server = http.createServer(async (req, res) => {
       res.writeHead(post.status, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });
       return res.end(txt);
     }
-    const gVoice = pathname.match(/^\/api\/voice\/([A-Z0-9]{4,8}__[a-z0-9]+\.webm)$/);
+    const gVoice = pathname.match(/^\/api\/voice\/([A-Z0-9]{4,8}__[a-z0-9]+\.(?:webm|mp4|ogg|aac|mp3))$/);
     if (gVoice && req.method === "GET") {
       const name = gVoice[1];
       const me = await worker.fetch(new Request(url.replace(pathname, "/api/me"), { headers }), env);
@@ -1028,7 +1033,8 @@ const server = http.createServer(async (req, res) => {
         data = Buffer.from(g.b64, "base64");
         try { fs.mkdirSync(path.join(DATA_DIR, "voice"), { recursive: true }); fs.writeFileSync(fp, data); } catch (e) {}
       }
-      res.writeHead(200, { "content-type": "audio/webm", "content-length": data.length, "cache-control": "private, max-age=86400" });
+      const vct = name.endsWith(".mp4") ? "audio/mp4" : name.endsWith(".ogg") ? "audio/ogg" : name.endsWith(".aac") ? "audio/aac" : name.endsWith(".mp3") ? "audio/mpeg" : "audio/webm";
+      res.writeHead(200, { "content-type": vct, "content-length": data.length, "cache-control": "private, max-age=86400" });
       return res.end(req.method === "HEAD" ? undefined : data);
     }
 
