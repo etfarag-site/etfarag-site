@@ -1090,6 +1090,26 @@
     });
   });
 
+  // The link plays in each browser from the host itself. Nothing of the film passes through
+  // our server, so a two-hour film costs the room no bandwidth at all. If the host will not
+  // serve it directly, the film is fetched and stored the old way.
+  function playLinkDirect(u){
+    setStatus("بندوّر على الفيديو…");
+    api("/api/resolve", {method:"POST", body:JSON.stringify({url:u})}).then(function(r){
+      var d = r.body || {};
+      if(r.status === 200 && d.ok){
+        closeAdd();
+        if(d.drive) playDrive(u);
+        else if(d.kind === "hls") playHls(d.url);
+        else playUrl(d.url, d.proxy);
+        pushState();
+        return;
+      }
+      // Not directly playable: download it once, keep it, and both sides play the copy.
+      setStatus("مش قادر أشغّله مباشرة — بنزّله عندنا.");
+      fetchFilm(u);
+    }).catch(function(){ fetchFilm(u); });
+  }
   $("#btnPlayLink").addEventListener("click", function(){
     var u = $("#srcInput").value.trim(); if(!u) return;
     var m = u.match(/(?:youtube\.com\/(?:watch\?v=|embed\/|shorts\/|live\/)|youtu\.be\/)([A-Za-z0-9_-]{11})/);
@@ -1098,10 +1118,11 @@
     if(u.indexOf(location.origin + "/s/") === 0 || u.indexOf(location.origin + "/v/") === 0){
       closeAdd(); playUrl(u.replace("/s/", "/v/"), false); pushState(); return;
     }
-    // Every link now goes to the server: it fetches the film itself, keeps it, and both
-    // sides play the stored copy. YouTube is the one exception (played as an embed).
-    closeAdd(); fetchFilm(u); return;
-    setStatus("بندوّر على الفيديو…");
+    // Play the link straight from its own host first: the film bytes then never pass through
+    // our server, which is what keeps the free bandwidth for chat and state. When the host
+    // refuses direct playback (a page instead of a file, hotlink protection, an expired link)
+    // the player falls back to fetchFilm below and stores a durable copy.
+    closeAdd(); playLinkDirect(u); return;
     api("/api/resolve", {method:"POST", body:JSON.stringify({url:u})}).then(function(r){
       var d = r.body || {};
       if(r.status !== 200){ setStatus("مش قادر أتحقق من اللينك."); return; }
